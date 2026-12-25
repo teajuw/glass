@@ -24,7 +24,7 @@ Touch control, sound, mic, Claude chat, approvals, sign-in screens, visual desig
 
 ## Affected users and systems
 
-Trevor's iPhone and one Mac. Glass on the Mac stays as it is. New code goes in its own folder, with small hooks in the shared viewer.
+Trevor's iPhone and one Mac. The Mac mini is the likely build machine once Xcode is on it, with the laptop as the fallback. Glass on the Mac stays as it is. New code goes in its own folder, with small hooks in the shared viewer.
 
 ## Constraints
 
@@ -36,5 +36,4 @@ Trevor's iPhone and one Mac. Glass on the Mac stays as it is. New code goes in i
 ## Open questions
 
 1. Is "at least as quick as Safari" the right bar, or is any live picture enough for a first test?
-2. Which Mac builds it? Suggestion: the one that already has Xcode.
-3. If the shared viewer won't run after a fair try, do we stop and talk? Suggestion: yes, before falling back to web video inside an app.
+2. If the shared viewer won't run after a fair try, do we stop and talk? Suggestion: yes, before falling back to web video inside an app.
