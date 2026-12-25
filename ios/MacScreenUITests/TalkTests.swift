@@ -81,7 +81,8 @@ final class TalkTests: XCTestCase {
         app.buttons["Yes"].tap()
         expectReply("All done")
 
-        say(String(repeating: "a long command ", count: 40) + "the end")
+        // Numbered, so the pictures show whether anything was skipped.
+        say((101...160).map { "step \($0) " }.joined() + "the end")
         XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 20))
@@ -91,8 +92,8 @@ final class TalkTests: XCTestCase {
         while app.buttons["more"].exists, taps < 20 {
             app.buttons["more"].tap()
             taps += 1
-            shoot("sideways-long-\(taps)")
             sleep(1)
+            shoot("sideways-long-\(taps)")
         }
         XCTAssertGreaterThan(taps, 1)
         XCTAssertFalse(app.buttons["more"].exists)
