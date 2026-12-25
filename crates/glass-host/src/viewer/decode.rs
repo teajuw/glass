@@ -39,6 +39,7 @@ pub fn hevc_supported() -> bool {
 
 /// Whether this Mac decodes HEVC Main 4:2:2 10 (the host's sharp-text profile) into a
 /// picture the window can draw: proved once, by encoding a frame and decoding it.
+#[cfg(target_os = "macos")]
 pub fn rext_supported() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
@@ -85,6 +86,7 @@ pub fn rext_supported() -> bool {
 
 impl Picture {
     /// The picture as a PNG (BT.709, full range: what the decoder was asked for).
+    #[cfg(target_os = "macos")]
     pub fn png(&self) -> Option<Vec<u8>> {
         use objc2_core_video::*;
         let pb = &self.0;

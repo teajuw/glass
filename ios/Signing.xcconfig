@@ -1,0 +1,3 @@
+// Who signs the app is up to whoever builds it: see Local.xcconfig.example.
+PRODUCT_BUNDLE_IDENTIFIER = io.github.teajuw.macscreen
+#include? "Local.xcconfig"
