@@ -82,9 +82,10 @@ function duration(ms) {
 
 /**
  * `prefs` keeps this browser's choices for the machine it's on (`get()`, `set(patch)`):
- * folder, permissions and model, and the panel and chat it had open.
+ * folder, permissions and model, and the panel and chat it had open. `outgoing` may add to a
+ * message as it's sent, and `asWritten` takes that off to show it.
  */
-export function createChats({ control, toast = () => {}, openTerminal = () => {}, prefs = { get: () => ({}), set() {} } }) {
+export function createChats({ control, toast = () => {}, openTerminal = () => {}, prefs = { get: () => ({}), set() {} }, outgoing = (text) => text, asWritten = (text) => text }) {
   const panel = $('chats');
   const body = $('chats-body');
   const title = $('chats-title');
@@ -430,7 +431,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     switch (e.kind) {
       case 'user': {
         const m = el('div', 'msg user');
-        m.textContent = e.text;
+        m.textContent = asWritten(e.text);
         body.append(m);
         break;
       }
@@ -454,7 +455,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
         live?.remove();
         live = undefined;
         const row = el('details', 'tool running');
-        lastStep = `${e.name} ${e.summary ?? ''}`.trim();
+        lastStep = `${e.name.replace(/^mcp__glass__/, '').replaceAll('_', ' ')} ${e.summary ?? ''}`.trim();
         updateStatus();
         const summary = el('summary');
         summary.append(el('span', 'name', e.name), el('span', 'what', e.summary ?? ''));
@@ -486,6 +487,11 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
         live = undefined;
         lastStep = '';
         for (const row of body.querySelectorAll('.tool.running')) row.classList.remove('running');
+        // The turn ended with a question open (Stop): there's nothing left to answer.
+        for (const card of body.querySelectorAll('.ask:not(.resolved)')) {
+          card.classList.add('resolved');
+          card.querySelector('.actions')?.replaceChildren(el('span', 'verdict', 'Withdrawn'));
+        }
         // Its last reply this turn is the one "Replies only" keeps.
         const replies = body.querySelectorAll('.msg.user, .msg.agent');
         const last = replies[replies.length - 1];
@@ -642,8 +648,9 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const text = input.value.trim();
-    if (!text) return;
+    const written = input.value.trim();
+    if (!written) return;
+    const text = outgoing(written);
     if (current) {
       send$({ op: 'send', id: current, text });
     } else {
@@ -711,6 +718,16 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   onPress(toolbarButton, () => (panel.classList.contains('hidden') ? open() : close()));
 
   return {
+    // For the call (claude-call.js), which is this panel in another layout.
+    get current() { return current; },
+    open,
+    close,
+    openChat,
+    /** Opens the chat `prefs` has, once the list says it's still there. */
+    reopen() {
+      reopen = prefs.get().chat;
+      if (reopen) send$({ op: 'list' });
+    },
     setAvailable(on) {
       available = on;
       toolbarButton.classList.toggle('hidden', !on);
