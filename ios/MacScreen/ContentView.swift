@@ -48,7 +48,9 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 // The same view either way, so turning the phone doesn't restart the picture.
                 ScreenView(view: viewer.view)
-                    .aspectRatio(sideways ? nil : shape, contentMode: .fit)
+                    .aspectRatio(shape, contentMode: .fit)
+                    // Sideways it has the whole screen, and sits in the middle.
+                    .frame(maxWidth: .infinity, maxHeight: sideways ? .infinity : nil)
                     .ignoresSafeArea(edges: sideways ? .all : [])
                 if !sideways { UprightControls(claude: viewer.claude) }
             }

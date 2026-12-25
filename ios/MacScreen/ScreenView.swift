@@ -21,6 +21,7 @@ final class PictureView: UIView {
         sink = PictureSink(pictures.sampleBufferRenderer)
         super.init(frame: .zero)
         backgroundColor = .black
+        accessibilityIdentifier = "picture"
         pictures.videoGravity = .resizeAspect
         scene.addSublayer(pictures)
         layer.addSublayer(scene)

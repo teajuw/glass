@@ -79,12 +79,20 @@ final class TalkTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))
         shoot("sideways-asking")
+        // The full height of the phone, in the computer's shape: the fake one's is 16:9.
+        let picture = app.descendants(matching: .any)["picture"].frame
+        let screen = app.windows.firstMatch.frame
+        XCTAssertEqual(picture.height, screen.height, accuracy: 1)
+        XCTAssertEqual(picture.width, screen.height * 16 / 9, accuracy: 2)
+        XCTAssertEqual(picture.midX, screen.midX, accuracy: 1)
         app.buttons["Yes"].tap()
         expectReply("All done")
         shoot("sideways-done")
         let button = app.buttons["button"]
         let before = button.frame
-        button.press(forDuration: 0.05, thenDragTo: app.windows.firstMatch)
+        // To the other side: the app remembers where it was left, also by an earlier run.
+        let across = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: before.midX > screen.midX + 20 ? 0.1 : 0.9, dy: 0.8))
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: across)
         sleep(1)
         XCTAssertNotEqual(button.frame.midX, before.midX, accuracy: 20)
         shoot("sideways-dragged")
