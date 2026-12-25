@@ -18,10 +18,15 @@ const DEFAULT_MODE = 'default';
 const MODES = [['default', 'Asks first'], ['auto', 'Auto']];
 /** Modes a chat may have from the full viewer: said, not offered. */
 const OTHER_MODES = { acceptEdits: 'Accepts edits', plan: 'Plans only', bypassPermissions: 'Full access' };
+/** Goes to Claude with each message of a call, and isn't shown: a call is quick back and forth. */
+const BRIEF = '[Sent from Glass’s call screen on a phone. Reply in one or two short, plain sentences, without headings or lists, unless asked for more. Skip narrating routine steps. Always say if something failed, or needs a decision.]';
+const BRIEF_SHOWN = /\n\n\[Sent from Glass’s call screen [^\]]*\]$/;
 /** The visible area shrinks at least this much when an on-screen keyboard is up. */
 const KEYBOARD_MIN_PX = 120;
 
 const $ = (id) => document.getElementById(id);
+/** A message as the person wrote it, without what a call adds. */
+export const asWritten = (text) => text.replace(BRIEF_SHOWN, '');
 const icon = (path) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 const ICONS = {
   mic: icon('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
@@ -223,6 +228,13 @@ export function createClaudeCall({ control, prefs, chats, keyboard, wholePicture
     const c = current();
     if (c?.mode === 'bypassPermissions') control({ t: 'chats', op: 'configure', id: c.id, mode: mode() });
     showHistory(false);
+    deaf = 0;
+    showListening(speech.listening);
+  }, { capture: true });
+  // Which button, for the log: it's how a screen that stops answering is told from one nobody touched.
+  addEventListener('click', (e) => {
+    const id = active && e.target.closest?.('button')?.id;
+    if (id) log('info', 'claude call: tap', { id });
   }, { capture: true });
 
   // ---- Talking ----
@@ -240,11 +252,12 @@ export function createClaudeCall({ control, prefs, chats, keyboard, wholePicture
       deaf = failed === 'blocked' ? 2 : deaf + 1;
       toast({
         text: deaf > 1
-          ? 'Voice isn’t working in this browser. Tap the message box, then the microphone on your phone’s keyboard.'
+          ? 'Voice isn’t working right now. Type, or use your keyboard’s microphone.'
           : 'I didn’t hear anything. Try again, or type instead.',
       });
       showListening(false);
     },
+    onStep: (what, data) => log('info', `claude call: mic ${what}`, data),
   });
   const canListen = () => speech.available && deaf < 2;
 
@@ -255,12 +268,18 @@ export function createClaudeCall({ control, prefs, chats, keyboard, wholePicture
   function showListening(on) {
     mic.classList.toggle('listening', on);
     mic.setAttribute('aria-pressed', String(on));
-    setLabel(mic, on ? 'Listening' : canListen() ? 'Talk' : 'Type');
+    const label = on ? 'Listening' : canListen() ? 'Talk' : 'Type';
+    if (mic.textContent === label) return;
+    mic.querySelector('svg').outerHTML = label === 'Type' ? ICONS.keyboard : ICONS.mic;
+    setLabel(mic, label);
   }
   mic.addEventListener('click', () => {
     if (speech.listening) {
       speech.stop();
-    } else if (canListen() && !input.disabled) {
+    } else if (input.disabled) {
+      // It can't be typed in either: say so, rather than nothing.
+      toast({ text: 'Claude is still starting on this computer. Try again in a moment.' });
+    } else if (canListen()) {
       input.blur();
       setText('');
       speech.start();
@@ -277,6 +296,13 @@ export function createClaudeCall({ control, prefs, chats, keyboard, wholePicture
     showListening(false);
   });
   showListening(false);
+  // Back from elsewhere, maybe from allowing the microphone: worth another try.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    deaf = 0;
+    showListening(speech.listening);
+    fit();
+  });
 
   // ---- Room for the on-screen keyboard ----
 
@@ -285,9 +311,13 @@ export function createClaudeCall({ control, prefs, chats, keyboard, wholePicture
   /** iOS draws its keyboard over the page: what's left of it is where the call goes. */
   function fit() {
     if (!active) return;
-    const height = vv?.height ?? innerHeight;
+    // With nothing to type in there's no keyboard, though iOS may go on saying the page is
+    // shifted or short: then the call would sit away from where taps land.
+    const typing = document.activeElement?.matches('input, textarea, select');
+    if (!typing && scrollY) scrollTo(0, 0);
+    const height = typing ? vv?.height ?? innerHeight : innerHeight;
     const style = document.documentElement.style;
-    style.setProperty('--cc-y', `${vv?.offsetTop ?? 0}px`);
+    style.setProperty('--cc-y', `${typing ? vv?.offsetTop ?? 0 : 0}px`);
     style.setProperty('--cc-h', `${height}px`);
     document.body.classList.toggle('cc-typing', document.activeElement === input && height < document.documentElement.clientHeight - KEYBOARD_MIN_PX);
     const size = `${innerWidth}×${height}`;
@@ -297,9 +327,12 @@ export function createClaudeCall({ control, prefs, chats, keyboard, wholePicture
   vv?.addEventListener('resize', fit);
   vv?.addEventListener('scroll', fit);
   addEventListener('resize', fit);
-  input.addEventListener('blur', () => setTimeout(fit, 50));
+  // As the keyboard goes, and once it's gone.
+  panel.addEventListener('focusout', () => [50, 500].forEach((ms) => setTimeout(fit, ms)));
 
   return {
+    /** What's sent for `text`: in a call, asking for a short answer (commands go as they are). */
+    outgoing: (text) => (active && !text.startsWith('/') ? `${text}\n\n${BRIEF}` : text),
     /** The chat panel's preferences, as a call has them: its own chat, and its own permissions. */
     prefs: {
       get() {

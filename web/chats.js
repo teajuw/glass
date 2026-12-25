@@ -82,9 +82,10 @@ function duration(ms) {
 
 /**
  * `prefs` keeps this browser's choices for the machine it's on (`get()`, `set(patch)`):
- * folder, permissions and model, and the panel and chat it had open.
+ * folder, permissions and model, and the panel and chat it had open. `outgoing` may add to a
+ * message as it's sent, and `asWritten` takes that off to show it.
  */
-export function createChats({ control, toast = () => {}, openTerminal = () => {}, prefs = { get: () => ({}), set() {} } }) {
+export function createChats({ control, toast = () => {}, openTerminal = () => {}, prefs = { get: () => ({}), set() {} }, outgoing = (text) => text, asWritten = (text) => text }) {
   const panel = $('chats');
   const body = $('chats-body');
   const title = $('chats-title');
@@ -430,7 +431,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     switch (e.kind) {
       case 'user': {
         const m = el('div', 'msg user');
-        m.textContent = e.text;
+        m.textContent = asWritten(e.text);
         body.append(m);
         break;
       }
@@ -647,8 +648,9 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const text = input.value.trim();
-    if (!text) return;
+    const written = input.value.trim();
+    if (!written) return;
+    const text = outgoing(written);
     if (current) {
       send$({ op: 'send', id: current, text });
     } else {

@@ -230,6 +230,46 @@ it('what’s said is sent; where nothing is heard, the message box takes over', 
   await expect(other.locator('#chats-compose textarea')).toBeFocused();
 });
 
+it('the microphone waits for permission, and a second tap always ends it', async ({ browser, host }) => {
+  const context = await browser.newContext(phone);
+  // Never says anything, as while the phone asks to allow it.
+  await context.addInitScript(`window.SpeechRecognition = class { start() { window.heard = this; } stop() {} abort() {} };`);
+  const page = await context.newPage();
+  await page.goto(host.url());
+  await expectVideo(page);
+  const mic = page.locator('#cc-mic');
+  await mic.click();
+  await page.waitForTimeout(9000);
+  await expect(mic).toHaveText('Listening');
+  await mic.click();
+  await expect(mic).toHaveText('Talk', { timeout: 500 });
+
+  // Listening, then silent: the tap still ends it.
+  await mic.click();
+  await page.evaluate(() => window.heard.onstart());
+  await mic.click();
+  await expect(mic).toHaveText('Type', { timeout: 3000 });
+  // Typing something gives it another chance.
+  await say(page, 'open my notes');
+  await expect(mic).toHaveText('Talk');
+});
+
+it('a call asks for short answers, without showing that; the full viewer doesn’t', async ({ call: page }) => {
+  await say(page, 'open my notes');
+  // The stand-in repeats what it was sent.
+  await expect(page.locator('#chats .ask')).toContainText('one or two short');
+  await expect(page.locator('.msg.user')).toHaveText('open my notes');
+  await page.locator('#chats .ask').getByRole('button', { name: 'Allow' }).click();
+  await page.reload();
+  await expectVideo(page);
+  await expect(page.locator('.msg.user')).toHaveText('open my notes');
+  await page.locator('#cc-full').click();
+  await toolbarClick(page, 'btn-chats');
+  await say(page, 'and close them');
+  await expect(page.locator('#chats .ask').last()).toContainText('and close them');
+  await expect(page.locator('#chats .ask').last()).not.toContainText('one or two short');
+});
+
 it('without Claude, or on a computer’s browser, Glass opens as it always has', async ({ page, browser, host }) => {
   await page.goto(host.url());
   await expectVideo(page);

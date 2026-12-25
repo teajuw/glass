@@ -21,7 +21,7 @@ import { createViewMemory, displayKey, findDisplay } from './view-memory.js';
 import { createAnnotator } from './annotate.js';
 import { createThumbs } from './thumbs.js';
 import { createAgent } from './agent.js';
-import { createClaudeCall } from './claude-call.js';
+import { asWritten, createClaudeCall } from './claude-call.js';
 import { createPush } from './push.js';
 import { createDevice } from './device.js';
 import { createEdges } from './edges.js';
@@ -583,6 +583,8 @@ const chats = createChats({
   toast: (o) => ui.toast(o),
   openTerminal: () => terminal.toggle(),
   prefs: claudeCall.prefs,
+  outgoing: claudeCall.outgoing,
+  asWritten,
 });
 // Which display each stream shows, for placing the agent's marker.
 let streamIds = [];
