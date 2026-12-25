@@ -46,4 +46,6 @@ If step 2 or 3 is blocked by something that would mean rewriting the shared view
 
 - **Nothing broke:** `scripts/test.sh rust` passes, and the Mac app still builds. Android gets its own build check, because its code shares those files.
 - **It works:** a simulator screenshot against the fake screen, then five minutes live on the iPhone over Wi-Fi, including a lock and unlock.
-- **It's as quick as Safari:** same phone, same Wi-Fi, same moving test picture, one after the other, using the timing marker from Glass's `bench/` tools. The app's average delay must be no worse than Safari's. Then Trevor tries both on the real Mac, and that feel has the final say.
+- **It's as quick as Safari:** same phone, same Wi-Fi, same moving test picture, one after the other, with the moving picture from Glass's `bench/` tools (`ios/compare.mjs`). The app's typical delay must be no worse than Safari's. Then Trevor tries both on the real Mac, and that feel has the final say.
+
+Changed while building: the delay comes from each viewer's own numbers, which both count from the same capture time on the Mac. Reading the marker in the app would have needed more changes in the shared viewer. Neither number includes the last step, from the app or browser to the glass of the phone, so the side-by-side try matters.

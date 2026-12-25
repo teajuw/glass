@@ -25,6 +25,8 @@ simulator open `127.0.0.1:21777`.
 An address can carry a token (`mac:8080/#t=…`). The viewer remembers the token in the app's
 private folder; the app keeps only the address.
 
+**Compared with Safari:** see the top of `compare.mjs`.
+
 | Where | What |
 |---|---|
 | `MacScreen/ContentView.swift` | The one screen: address, picture, numbers |

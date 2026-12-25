@@ -21,6 +21,8 @@ final class ScreenSession: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
     private var viewport: (UInt32, UInt32)?
+    /// Launched with `-stats YES`: the numbers go to the console too, for `ios/compare.mjs`.
+    private let logs = UserDefaults.standard.bool(forKey: "stats")
 
     /// `onPicture` is called on the session's thread, `onStatus` on the main one.
     init(address: String, onPicture: @escaping @Sendable (CVPixelBuffer) -> Void, onStatus: @escaping @MainActor @Sendable (Status) -> Void) {
@@ -70,10 +72,12 @@ final class ScreenSession: @unchecked Sendable {
                 // The numbers change once a second; twice as often is plenty.
                 guard ContinuousClock.now >= due else { return }
                 due = .now + .milliseconds(500)
-                let json = glass_status(glass)
-                defer { glass_free(json) }
-                if let status = try? JSONDecoder().decode(Status.self, from: Data(String(cString: json).utf8)), status != last {
+                let text = glass_status(glass)
+                defer { glass_free(text) }
+                let json = String(cString: text)
+                if let status = try? JSONDecoder().decode(Status.self, from: Data(json.utf8)), status != last {
                     last = status
+                    if logs { print(json) }
                     tell(status)
                 }
             }
