@@ -21,6 +21,7 @@ import { createViewMemory, displayKey, findDisplay } from './view-memory.js';
 import { createAnnotator } from './annotate.js';
 import { createThumbs } from './thumbs.js';
 import { createAgent } from './agent.js';
+import { createClaudeCall } from './claude-call.js';
 import { createPush } from './push.js';
 import { createDevice } from './device.js';
 import { createEdges } from './edges.js';
@@ -561,15 +562,27 @@ const ui = createUI({
   },
 });
 const terminal = createTerminal({ control, log, toast: (o) => ui.toast(o) });
-const chats = createChats({
+// On a phone, Glass opens to a call with Claude: the chat below, laid out around the screen.
+const claudeCall = createClaudeCall({
   control,
-  toast: (o) => ui.toast(o),
-  openTerminal: () => terminal.toggle(),
+  chats: () => chats,
   // Folder, permissions, model, and whether a chat was open: each machine its own.
   prefs: {
     get: () => memory.get(profileId()).chats ?? {},
     set: (patch) => memory.set(profileId(), { chats: { ...(memory.get(profileId()).chats ?? {}), ...patch } }),
   },
+  keyboard: () => document.getElementById('btn-keyboard').click(),
+  wholePicture: () => input.easeOut(),
+  toast: (o) => ui.toast(o),
+  log,
+  // Not when the page was opened for something else: a shortcut, a share, one display or app.
+  opensItself: !openParam && !sharedParam && !displayParam && !appParam,
+});
+const chats = createChats({
+  control,
+  toast: (o) => ui.toast(o),
+  openTerminal: () => terminal.toggle(),
+  prefs: claudeCall.prefs,
 });
 // Which display each stream shows, for placing the agent's marker.
 let streamIds = [];
@@ -1264,6 +1277,7 @@ function onControl(msg) {
       terminal.reset();
       terminal.setAvailable(Boolean(msg.perms?.owner && msg.features?.terminal));
       chats.setAvailable(Boolean(msg.perms?.owner && msg.features?.chats));
+      claudeCall.welcome({ can: phone && Boolean(msg.perms?.owner && msg.features?.chats), computer: computerName });
       chats.reset();
       // Forwarded ports are this page's host's, over plain HTTPS on the tailnet.
       ui.setPorts(msg.perms?.owner && !remoteKey && currentHost === homeHost ? msg.features?.forward_ports ?? [] : [], portUrl);
@@ -1354,6 +1368,7 @@ function onControl(msg) {
     case 'agentAsk':
     case 'agentAnswered':
       agent.onMessage(msg);
+      claudeCall.onAgent(msg);
       break;
     case 'windows':
       for (const w of msg.windows) streamedWindows.add(w.id);
@@ -1418,6 +1433,7 @@ function onControl(msg) {
       break;
     case 'chats':
       chats.onMessage(msg);
+      claudeCall.onChats(msg);
       break;
     case 'fileSaved':
       files.onFileSaved();

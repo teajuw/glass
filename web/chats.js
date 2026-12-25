@@ -454,7 +454,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
         live?.remove();
         live = undefined;
         const row = el('details', 'tool running');
-        lastStep = `${e.name} ${e.summary ?? ''}`.trim();
+        lastStep = `${e.name.replace(/^mcp__glass__/, '').replaceAll('_', ' ')} ${e.summary ?? ''}`.trim();
         updateStatus();
         const summary = el('summary');
         summary.append(el('span', 'name', e.name), el('span', 'what', e.summary ?? ''));
@@ -486,6 +486,11 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
         live = undefined;
         lastStep = '';
         for (const row of body.querySelectorAll('.tool.running')) row.classList.remove('running');
+        // The turn ended with a question open (Stop): there's nothing left to answer.
+        for (const card of body.querySelectorAll('.ask:not(.resolved)')) {
+          card.classList.add('resolved');
+          card.querySelector('.actions')?.replaceChildren(el('span', 'verdict', 'Withdrawn'));
+        }
         // Its last reply this turn is the one "Replies only" keeps.
         const replies = body.querySelectorAll('.msg.user, .msg.agent');
         const last = replies[replies.length - 1];
@@ -711,6 +716,16 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   onPress(toolbarButton, () => (panel.classList.contains('hidden') ? open() : close()));
 
   return {
+    // For the call (claude-call.js), which is this panel in another layout.
+    get current() { return current; },
+    open,
+    close,
+    openChat,
+    /** Opens the chat `prefs` has, once the list says it's still there. */
+    reopen() {
+      reopen = prefs.get().chat;
+      if (reopen) send$({ op: 'list' });
+    },
     setAvailable(on) {
       available = on;
       toolbarButton.classList.toggle('hidden', !on);
