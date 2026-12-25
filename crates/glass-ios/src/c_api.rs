@@ -1,7 +1,7 @@
 //! The border with Swift. `include/glass.h` declares the same functions and says how to use
 //! them; change both together.
 //!
-//! View only: there's no way here to send a click or a key.
+//! Talking to Claude, not using the computer: there's no way here to send a click or a key.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::OnceLock;
@@ -9,12 +9,17 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use objc2_core_foundation::CFRetained;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 use crate::device;
 use crate::viewer::sys::Picture;
 use crate::viewer::{Session, Status, Target};
+
+/// What the app may say to the computer: to Claude, and what steers it.
+const SAYS: &[&str] = &["chats", "agent", "agentAnswer"];
+/// What the app hears of what the computer says. `welcome` starts every connection.
+const HEARS: &[&str] = &["welcome", "chats", "agentStatus", "agentAction", "agentAsk", "agentAnswered", "error"];
 
 pub struct GlassSession {
     session: Session,
@@ -122,8 +127,6 @@ pub unsafe extern "C" fn glass_viewport(s: *mut GlassSession, width: u32, height
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn glass_status(s: *mut GlassSession) -> *mut c_char {
     let viewer = &unsafe { &*s }.session.viewer;
-    // Nothing here answers these; left alone they'd pile up.
-    viewer.take_inbox();
     let (state, msg) = match viewer.status() {
         Status::Connecting(m) => ("connecting", m),
         Status::Live => ("live", String::new()),
@@ -137,6 +140,7 @@ pub unsafe extern "C" fn glass_status(s: *mut GlassSession) -> *mut c_char {
             "width": live.width,
             "height": live.height,
             "codec": live.codec,
+            "display": viewer.streams().first().map(|s| s.display),
             "fps": live.fps,
             "ms": live.latency_ms,
             "rtt": live.rtt_ms,
@@ -145,6 +149,26 @@ pub unsafe extern "C" fn glass_status(s: *mut GlassSession) -> *mut c_char {
         })
         .to_string(),
     )
+}
+
+/// # Safety
+/// `s` is an open session.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn glass_messages(s: *mut GlassSession) -> *mut c_char {
+    let heard: Vec<Value> = unsafe { &*s }.session.viewer.take_inbox().into_iter().filter(|m| m["t"].as_str().is_some_and(|t| HEARS.contains(&t))).collect();
+    if heard.is_empty() { std::ptr::null_mut() } else { give(Value::from(heard).to_string()) }
+}
+
+/// # Safety
+/// `s` is an open session, `message` a C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn glass_send(s: *mut GlassSession, message: *const c_char) -> bool {
+    let Ok(message) = serde_json::from_str::<Value>(&unsafe { text(message) }) else { return false };
+    let known = message["t"].as_str().is_some_and(|t| SAYS.contains(&t));
+    if known {
+        unsafe { &*s }.session.control(message);
+    }
+    known
 }
 
 /// # Safety

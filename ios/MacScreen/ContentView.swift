@@ -8,11 +8,13 @@ struct ContentView: View {
     @State private var viewer = Viewer()
     /// The saved computer is opened once: closing it has to stay closed.
     @State private var launched = false
+    /// Delay and frames a second, for testing: launch with `-stats YES`.
+    private let showsNumbers = UserDefaults.standard.bool(forKey: "stats")
 
     var body: some View {
         ZStack {
             if viewer.address == nil {
-                AddressView(address: saved) { viewer.open($0) }
+                AddressView(address: saved, claude: viewer.claude) { viewer.open($0) }
             } else {
                 screen
             }
@@ -38,17 +40,36 @@ struct ContentView: View {
     }
 
     private var screen: some View {
-        ZStack {
-            ScreenView(view: viewer.view).ignoresSafeArea()
-            if viewer.status.state != "live" {
-                Text(viewer.status.msg).multilineTextAlignment(.center).padding()
+        let status = viewer.status
+        let sideways = height == .compact
+        let shape = status.width > 0 && status.height > 0 ? CGFloat(status.width) / CGFloat(status.height) : 1.6
+        return ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 0) {
+                // The same view either way, so turning the phone doesn't restart the picture.
+                ScreenView(view: viewer.view)
+                    .aspectRatio(sideways ? nil : shape, contentMode: .fit)
+                    .ignoresSafeArea(edges: sideways ? .all : [])
+                if !sideways { UprightControls(claude: viewer.claude) }
+            }
+            if sideways { SidewaysControls(claude: viewer.claude) }
+            if status.state != "live" {
+                Text(status.msg).multilineTextAlignment(.center).padding()
                     .background(.black.opacity(0.6), in: .rect(cornerRadius: 12)).padding()
             }
+            EdgeGlow(claude: viewer.claude)
         }
-        .overlay(alignment: .topLeading) { numbers }
+        .overlay(alignment: .topLeading) { if showsNumbers { numbers } }
         .overlay(alignment: .topTrailing) {
-            Button("Close", systemImage: "xmark") { viewer.close() }
-                .labelStyle(.iconOnly).padding(12).background(.black.opacity(0.5), in: .circle).padding(8)
+            // Sideways there's only the one button.
+            if !sideways {
+                Button { viewer.close() } label: {
+                    Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.white)
+                        .frame(width: 30, height: 30).background(.black.opacity(0.5), in: .circle)
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Close")
+            }
         }
         .persistentSystemOverlays(.hidden)
         .statusBarHidden()
@@ -66,8 +87,43 @@ struct ContentView: View {
     }
 }
 
+/// Upright, under the picture: Claude's words, then the bar or what Claude is asking.
+struct UprightControls: View {
+    let claude: Claude
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !claude.talk.reply.isEmpty {
+                        Text(plain(claude.talk.reply)).font(.title3).accessibilityIdentifier("reply")
+                    }
+                    if !claude.notice.isEmpty {
+                        Text(claude.notice).font(.callout).foregroundStyle(Palette.asking).accessibilityIdentifier("notice")
+                    }
+                }
+                .foregroundStyle(Palette.words).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 14)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            if claude.talk.paused { Paused(claude: claude) }
+            Group {
+                if let ask = claude.talk.ask {
+                    Approval(claude: claude, ask: ask, upright: true)
+                } else {
+                    TalkBar(claude: claude)
+                }
+            }
+            .padding(.horizontal, 12).padding(.bottom, 8)
+        }
+    }
+}
+
 struct AddressView: View {
     @State var address: String
+    @Bindable var claude: Claude
     let open: (String) -> Void
 
     var body: some View {
@@ -76,6 +132,11 @@ struct AddressView: View {
                 .textFieldStyle(.roundedBorder).keyboardType(.URL)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .onSubmit(go)
+            Picker("Claude", selection: $claude.mode) {
+                Text("Asks first").tag(Conversation.Mode.ask)
+                Text("Auto").tag(Conversation.Mode.auto)
+            }
+            .pickerStyle(.segmented)
             Button("Open", action: go).buttonStyle(.borderedProminent).disabled(trimmed.isEmpty)
         }
         .padding().frame(maxWidth: 420)
@@ -89,6 +150,7 @@ struct AddressView: View {
 @MainActor @Observable final class Viewer {
     private(set) var address: String?
     private(set) var status = Status()
+    let claude = Claude()
     @ObservationIgnored let view = PictureView()
     @ObservationIgnored private var session: ScreenSession?
     @ObservationIgnored private var size = CGSize.zero
@@ -99,6 +161,10 @@ struct AddressView: View {
         view.onSize = { [weak self] size in
             self?.size = size
             self?.session?.show(at: size)
+        }
+        claude.send = { [weak self] message in
+            guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+            self?.session?.send(String(decoding: data, as: UTF8.self))
         }
     }
 
@@ -116,6 +182,7 @@ struct AddressView: View {
     }
 
     func pause() {
+        claude.pause()
         session?.stop()
         session = nil
         UIApplication.shared.isIdleTimerDisabled = false
@@ -137,11 +204,25 @@ struct AddressView: View {
         let new = ScreenSession(address: address, onPicture: { sink.show($0) }, onStatus: { [weak self] status in
             // Word from a session that was replaced doesn't count.
             guard let self, self.turn == mine else { return }
+            if status.state != "live", self.status.state == "live" { claude.pause() }
             self.status = status
             // Watching isn't touching: without this the phone would lock itself.
             UIApplication.shared.isIdleTimerDisabled = status.state == "live" && self.session != nil
+            view.pictureSize = CGSize(width: status.width, height: status.height)
+        }, onMessages: { [weak self] data in
+            guard let self, self.turn == mine else { return }
+            let before = claude.talk.points
+            claude.hear(data)
+            if claude.talk.points != before { point() }
         })
         new.show(at: size)
         session = new
+    }
+
+    /// Marks where Claude pointed, if that's on the display shown here.
+    private func point() {
+        let points = claude.talk.points.filter { $0.display == status.display }.map { CGPoint(x: $0.x, y: $0.y) }
+        guard let last = points.last, claude.talk.points.last?.display == status.display else { return }
+        view.point(at: last, from: points.count > 1 ? points.first : nil)
     }
 }

@@ -1,0 +1,93 @@
+import XCTest
+
+/// Talks to a stand-in Claude on a fake computer (see ios/README.md for how to start one):
+/// `TEST_RUNNER_GLASS=127.0.0.1:21777 xcodebuild test …`.
+final class TalkTests: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        let address = try XCTUnwrap(ProcessInfo.processInfo.environment["GLASS"], "TEST_RUNNER_GLASS isn't set")
+        await MainActor.run {
+            XCUIDevice.shared.orientation = .portrait
+            app.launchArguments = ["-address", address, "-stats", "YES"]
+            app.launch()
+        }
+    }
+
+    @MainActor private func shoot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    @MainActor private func say(_ text: String) {
+        let field = app.textFields["message"].exists ? app.textFields["message"] : app.textViews["message"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText(text)
+        app.buttons["button"].tap()
+    }
+
+    @MainActor private func expectReply(_ text: String) {
+        let reply = app.staticTexts["reply"]
+        expectation(for: NSPredicate(format: "label CONTAINS %@", text), evaluatedWith: reply)
+        waitForExpectations(timeout: 20)
+    }
+
+    @MainActor func testAnswersUpright() {
+        XCTAssertTrue(app.buttons["Talk to Claude"].waitForExistence(timeout: 20))
+        shoot("upright")
+        say("hello there")
+        XCTAssertTrue(app.buttons["Unclear"].waitForExistence(timeout: 20))
+        shoot("upright-asking")
+        app.buttons["Unclear"].tap()
+        expectReply("Okay")
+        XCTAssertTrue(app.buttons["skip"].exists)
+        shoot("upright-why")
+        app.buttons["skip"].tap()
+
+        say("again")
+        XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))
+        app.buttons["Yes"].tap()
+        expectReply("All done")
+        XCTAssertFalse(app.buttons["skip"].exists)
+        shoot("upright-done")
+
+        say("once more")
+        XCTAssertTrue(app.buttons["stop"].waitForExistence(timeout: 20))
+        app.buttons["stop"].tap()
+        XCTAssertTrue(app.buttons["Talk to Claude"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Yes"].exists)
+
+        say("after a stop")
+        XCTAssertTrue(app.buttons["No"].waitForExistence(timeout: 20))
+        // Away and back: the question is still there.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.buttons["No"].waitForExistence(timeout: 20))
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: app.buttons["No"])
+        waitForExpectations(timeout: 20)
+        app.buttons["No"].tap()
+        expectReply("Okay")
+    }
+
+    @MainActor func testSideways() {
+        say("hello there")
+        XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))
+        shoot("sideways-asking")
+        app.buttons["Yes"].tap()
+        expectReply("All done")
+        shoot("sideways-done")
+        let button = app.buttons["button"]
+        let before = button.frame
+        button.press(forDuration: 0.05, thenDragTo: app.windows.firstMatch)
+        sleep(1)
+        XCTAssertNotEqual(button.frame.midX, before.midX, accuracy: 20)
+        shoot("sideways-dragged")
+        XCUIDevice.shared.orientation = .portrait
+    }
+}

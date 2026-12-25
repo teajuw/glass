@@ -8,6 +8,8 @@ struct Status: Decodable, Equatable {
     var width = 0
     var height = 0
     var codec = ""
+    /// Which of the computer's displays this is.
+    var display: UInt32?
     var fps = 0.0
     var ms = 0.0
     var rtt = 0.0
@@ -21,12 +23,14 @@ final class ScreenSession: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
     private var viewport: (UInt32, UInt32)?
+    private var outbox: [String] = []
     /// Launched with `-stats YES`: the numbers go to the console too, for `ios/compare.mjs`.
     private let logs = UserDefaults.standard.bool(forKey: "stats")
 
-    /// `onPicture` is called on the session's thread, `onStatus` on the main one.
-    init(address: String, onPicture: @escaping @Sendable (CVPixelBuffer) -> Void, onStatus: @escaping @MainActor @Sendable (Status) -> Void) {
-        let thread = Thread { [self] in run(address, onPicture, onStatus) }
+    /// `onPicture` is called on the session's thread, the others on the main one. `onMessages`
+    /// gets a JSON array (`glass_messages`).
+    init(address: String, onPicture: @escaping @Sendable (CVPixelBuffer) -> Void, onStatus: @escaping @MainActor @Sendable (Status) -> Void, onMessages: @escaping @MainActor @Sendable (Data) -> Void) {
+        let thread = Thread { [self] in run(address, onPicture, onStatus, onMessages) }
         thread.name = "glass-pictures"
         thread.qualityOfService = .userInteractive
         thread.start()
@@ -40,6 +44,11 @@ final class ScreenSession: @unchecked Sendable {
     func show(at size: CGSize) {
         guard size.width >= 1, size.height >= 1 else { return }
         lock.withLock { viewport = (UInt32(size.width), UInt32(size.height)) }
+    }
+
+    /// Says something to the computer (`glass_send`), in order.
+    func send(_ message: String) {
+        lock.withLock { outbox.append(message) }
     }
 
     /// Asks until it answers, or until asking is no use. The first try fails when it's what makes the phone ask about the
@@ -59,7 +68,7 @@ final class ScreenSession: @unchecked Sendable {
         return nil
     }
 
-    private func run(_ address: String, _ onPicture: (CVPixelBuffer) -> Void, _ onStatus: @escaping @MainActor @Sendable (Status) -> Void) {
+    private func run(_ address: String, _ onPicture: (CVPixelBuffer) -> Void, _ onStatus: @escaping @MainActor @Sendable (Status) -> Void, _ onMessages: @escaping @MainActor @Sendable (Data) -> Void) {
         func tell(_ status: Status) {
             DispatchQueue.main.async { onStatus(status) }
         }
@@ -70,7 +79,11 @@ final class ScreenSession: @unchecked Sendable {
         var last = Status()
         var due = ContinuousClock.now
         while true {
-            let (stop, size) = lock.withLock { (stopped, viewport) }
+            let (stop, size, says) = lock.withLock {
+                defer { outbox = [] }
+                return (stopped, viewport, outbox)
+            }
+            for message in says { _ = glass_send(glass, message) }
             if stop { return }
             if let size, sent == nil || sent! != size {
                 glass_viewport(glass, size.0, size.1)
@@ -80,6 +93,11 @@ final class ScreenSession: @unchecked Sendable {
             // Freed each time round: this thread has no run loop to do it.
             autoreleasepool {
                 if let picture = glass_picture(glass) { onPicture(picture) }
+                if let text = glass_messages(glass) {
+                    let heard = Data(String(cString: text).utf8)
+                    glass_free(text)
+                    DispatchQueue.main.async { onMessages(heard) }
+                }
                 // The numbers change once a second; twice as often is plenty.
                 guard ContinuousClock.now >= due else { return }
                 due = .now + .milliseconds(500)
