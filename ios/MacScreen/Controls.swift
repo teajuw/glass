@@ -172,11 +172,14 @@ struct Approval: View {
     }
 }
 
-/// What a yes would allow. While some of it is out of sight below, an arrow says so and goes there.
+/// What a yes would allow. While some of it is out of sight below, an arrow says so and
+/// goes down a page, so nothing in the middle is skipped.
 private struct Detail: View {
     let text: String
     @State private var position = ScrollPosition()
-    @State private var more = false
+    /// Where the next page starts, while there is one.
+    @State private var next: CGFloat?
+    private let arrow: CGFloat = 36
 
     var body: some View {
         ScrollView {
@@ -184,12 +187,16 @@ private struct Detail: View {
         }
         .scrollPosition($position)
         .scrollBounceBehavior(.basedOnSize)
-        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY < $0.contentSize.height - 4 } action: { more = $1 }
+        .onScrollGeometryChange(for: CGFloat?.self) { [arrow] shown in
+            let seen = shown.visibleRect, end = shown.contentSize.height
+            // The arrow covers the last lines, so they come again on the next page.
+            return seen.maxY < end - 4 ? min(seen.maxY - arrow, end - seen.height) : nil
+        } action: { next = $1 }
         .overlay(alignment: .bottom) {
-            if more {
-                Button { withAnimation { position.scrollTo(edge: .bottom) } } label: {
+            if let next {
+                Button { withAnimation { position.scrollTo(y: next) } } label: {
                     Image(systemName: "chevron.down").font(.footnote.weight(.bold))
-                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .bottom)
+                        .frame(maxWidth: .infinity, minHeight: arrow, alignment: .bottom)
                         .background(LinearGradient(colors: [Palette.asking.opacity(0), Palette.asking], startPoint: .top, endPoint: .center))
                         .contentShape(.rect)
                 }

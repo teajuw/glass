@@ -86,8 +86,16 @@ final class TalkTests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 20))
         shoot("sideways-long")
-        app.buttons["more"].tap()
-        XCTAssertTrue(app.buttons["more"].waitForNonExistence(timeout: 5))
+        // A page at a time, so the middle isn't skipped.
+        var taps = 0
+        while app.buttons["more"].exists, taps < 20 {
+            app.buttons["more"].tap()
+            taps += 1
+            shoot("sideways-long-\(taps)")
+            sleep(1)
+        }
+        XCTAssertGreaterThan(taps, 1)
+        XCTAssertFalse(app.buttons["more"].exists)
         shoot("sideways-long-end")
         app.buttons["Yes"].tap()
         XCUIDevice.shared.orientation = .portrait
