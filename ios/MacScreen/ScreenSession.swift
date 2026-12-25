@@ -42,16 +42,18 @@ final class ScreenSession: @unchecked Sendable {
         lock.withLock { viewport = (UInt32(size.width), UInt32(size.height)) }
     }
 
-    /// Asks until it answers. The first try fails when it's what makes the phone ask about the
+    /// Asks until it answers, or until asking is no use. The first try fails when it's what makes the phone ask about the
     /// local network: nothing gets through until that's allowed.
     private func open(_ address: String, _ tell: (Status) -> Void) -> OpaquePointer? {
         while !lock.withLock({ stopped }) {
             var error: UnsafeMutablePointer<CChar>?
-            if let glass = glass_open(address, &error) { return glass }
+            var again = false
+            if let glass = glass_open(address, &error, &again) { return glass }
             let why = error.map { String(cString: $0) } ?? "Can't connect."
             glass_free(error)
             if lock.withLock({ stopped }) { break }
             tell(Status(state: "refused", msg: why))
+            if !again { break }
             Thread.sleep(forTimeInterval: 2)
         }
         return nil

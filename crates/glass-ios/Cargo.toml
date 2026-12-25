@@ -13,7 +13,8 @@ crate-type = ["staticlib", "rlib"]
 [target.'cfg(target_os = "ios")'.dependencies]
 anyhow = "1.0.104"
 bytes = "1.12.1"
-glass-proto = { version = "0.27.1", path = "../glass-proto" }
+# No version: Glass's releases raise it by hand in the crates they know, and this isn't one.
+glass-proto = { path = "../glass-proto" }
 objc2-core-foundation = "0.3.2"
 objc2-core-media = "0.3.2"
 objc2-core-video = "0.3.2"

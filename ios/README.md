@@ -8,7 +8,8 @@ SwiftUI on top; underneath, the same viewer as the Mac, Windows and Android apps
 (`crates/glass-host/src/viewer`), compiled into a static library by `crates/glass-ios`.
 Video goes from the network to VideoToolbox to an `AVSampleBufferDisplayLayer`.
 
-Needs Xcode with iOS support, and Rust. iOS 17 or newer.
+Needs Xcode with iOS support, and Rust. iOS 17 or newer. The simulator needs a Mac with Apple
+silicon.
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -16,7 +17,8 @@ open ios/MacScreen.xcodeproj       # pick your phone, then Run
 ```
 
 **On your own phone:** copy `ios/Local.xcconfig.example` to `ios/Local.xcconfig` (git ignores
-it) and put your team's ID there. A free Apple account works, but the app stops opening after
+it) and put your team's ID and an app ID
+of your own there. A free Apple account works, but the app stops opening after
 7 days and has to be installed again.
 
 **Against a fake computer:** `glass --test --http-port 21777 --wt-port 21778`, then in the

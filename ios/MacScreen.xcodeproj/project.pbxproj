@@ -176,7 +176,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/$(PLATFORM_NAME)";
+				LIBRARY_SEARCH_PATHS = "\"$(SRCROOT)/build/$(PLATFORM_NAME)\"";
 				MARKETING_VERSION = 0.1;
 				OTHER_LDFLAGS = (
 					"-lglass_ios",
@@ -193,7 +193,7 @@
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "MacScreen/MacScreen-Bridging-Header.h";
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/../crates/glass-ios/include";
+				HEADER_SEARCH_PATHS = "\"$(SRCROOT)/../crates/glass-ios/include\"";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
@@ -211,7 +211,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/$(PLATFORM_NAME)";
+				LIBRARY_SEARCH_PATHS = "\"$(SRCROOT)/build/$(PLATFORM_NAME)\"";
 				MARKETING_VERSION = 0.1;
 				OTHER_LDFLAGS = (
 					"-lglass_ios",
@@ -228,7 +228,7 @@
 				);
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "MacScreen/MacScreen-Bridging-Header.h";
-				HEADER_SEARCH_PATHS = "$(SRCROOT)/../crates/glass-ios/include";
+				HEADER_SEARCH_PATHS = "\"$(SRCROOT)/../crates/glass-ios/include\"";
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;

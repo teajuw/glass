@@ -15,7 +15,9 @@ export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 # Build scripts run on the Mac: the phone's SDK, which Xcode exports, would break their linking.
 # (cc and rustc find the phone's own by themselves.)
 unset SDKROOT
+# Said outright, because cargo's own settings can move it.
+out=${CARGO_TARGET_DIR:-target}
 # Always optimized: an unoptimized viewer would make the delay look worse than it is.
-cargo build --release --locked -p glass-ios --target "$target"
+cargo build --release --locked -p glass-ios --target "$target" --target-dir "$out"
 mkdir -p "ios/build/$platform"
-cp "${CARGO_TARGET_DIR:-target}/$target/release/libglass_ios.a" "ios/build/$platform/"
+cp "$out/$target/release/libglass_ios.a" "ios/build/$platform/"

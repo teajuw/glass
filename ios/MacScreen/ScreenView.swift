@@ -55,6 +55,11 @@ final class PictureSink: @unchecked Sendable {
         if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
         renderer.enqueue(sample)
     }
+
+    /// Black again, so one computer's last picture isn't seen under another's name.
+    func clear() {
+        renderer.flush(removingDisplayedImage: true)
+    }
 }
 
 struct ScreenView: UIViewRepresentable {

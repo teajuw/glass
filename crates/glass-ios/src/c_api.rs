@@ -51,11 +51,19 @@ pub unsafe extern "C" fn glass_start(dir: *const c_char, name: *const c_char, hz
 }
 
 /// # Safety
-/// `address` is a C string; `error` is null or somewhere to put one.
+/// `address` is a C string; `error` and `again` are null or somewhere to put one.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn glass_open(address: *const c_char, error: *mut *mut c_char) -> *mut GlassSession {
+pub unsafe extern "C" fn glass_open(address: *const c_char, error: *mut *mut c_char, again: *mut bool) -> *mut GlassSession {
     let address = unsafe { text(address) };
-    let target = Target::from_url(&address).ok_or_else(|| anyhow::anyhow!("That doesn't look like an address.")).and_then(Target::settle);
+    // What's wrong with the address itself stays wrong; a computer that can't be found may turn up.
+    let (target, passing) = match Target::from_url(&address) {
+        None => (Err(anyhow::anyhow!("That doesn't look like an address.")), false),
+        Some(t) if t.remote.is_some() => (Err(anyhow::anyhow!("This app can't open links from anywhere yet. Use the computer's Tailscale or Wi-Fi address.")), false),
+        Some(t) => (t.settle(), true),
+    };
+    if !again.is_null() {
+        unsafe { *again = passing };
+    }
     match target {
         Ok(target) => {
             let session = Session::start(runtime().handle(), target);

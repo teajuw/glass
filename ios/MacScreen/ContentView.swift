@@ -4,22 +4,28 @@ struct ContentView: View {
     /// The computer opened last, opened again at launch.
     @AppStorage("address") private var saved = ""
     @Environment(\.scenePhase) private var phase
+    @Environment(\.verticalSizeClass) private var height
     @State private var viewer = Viewer()
+    /// The saved computer is opened once: closing it has to stay closed.
+    @State private var launched = false
 
     var body: some View {
-        Group {
+        ZStack {
             if viewer.address == nil {
-                AddressView(address: saved) { address in
-                    // A token or a link's code isn't for keeping here: the viewer remembers those.
-                    saved = String(address.prefix { $0 != "#" })
-                    viewer.open(address)
-                }
+                AddressView(address: saved) { viewer.open($0) }
             } else {
                 screen
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear { if !saved.isEmpty { viewer.open(saved) } }
+        .onAppear {
+            if !launched, !saved.isEmpty { viewer.open(saved) }
+            launched = true
+        }
+        .onChange(of: viewer.status.state) { _, state in
+            // Kept once it works. A token or a link's code isn't: the viewer remembers those.
+            if state == "live", let address = viewer.address { saved = String(address.prefix { $0 != "#" }) }
+        }
         .onChange(of: phase) { _, phase in
             // An app in the background is paused and its connection dies: a new one on the way
             // back is quicker than waiting for the old one to be given up on.
@@ -50,7 +56,9 @@ struct ContentView: View {
 
     private var numbers: some View {
         let s = viewer.status
-        return Text("\(Int(s.ms.rounded())) ms  \(Int(s.fps.rounded())) fps  \(s.codec)")
+        // One under the other when sideways, to fit in the black beside the picture.
+        let gap = height == .compact ? "\n" : "  "
+        return Text(["\(Int(s.ms.rounded())) ms", "\(Int(s.fps.rounded())) fps", s.codec].joined(separator: gap))
             .font(.caption.monospacedDigit()).padding(6)
             .background(.black.opacity(0.5), in: .rect(cornerRadius: 6)).padding(8)
             .opacity(s.state == "live" ? 1 : 0)
@@ -96,11 +104,14 @@ struct AddressView: View {
 
     func open(_ address: String) {
         self.address = address
-        connect()
+        connect(fresh: true)
     }
 
     func close() {
+        // Nothing the old session still has to say, or show, counts from here.
+        turn += 1
         pause()
+        status = Status()
         address = nil
     }
 
@@ -114,19 +125,21 @@ struct AddressView: View {
         if address != nil, session == nil { connect() }
     }
 
-    private func connect() {
+    /// `fresh`: to a computer just opened, not back to the one on screen.
+    private func connect(fresh: Bool = false) {
         guard let address else { return }
         session?.stop()
         status = Status()
-        // Watching isn't touching: without this the phone would lock itself.
-        UIApplication.shared.isIdleTimerDisabled = true
         let sink = view.sink
+        if fresh { sink.clear() }
         turn += 1
         let mine = turn
         let new = ScreenSession(address: address, onPicture: { sink.show($0) }, onStatus: { [weak self] status in
             // Word from a session that was replaced doesn't count.
             guard let self, self.turn == mine else { return }
             self.status = status
+            // Watching isn't touching: without this the phone would lock itself.
+            UIApplication.shared.isIdleTimerDisabled = status.state == "live" && self.session != nil
         })
         new.show(at: size)
         session = new

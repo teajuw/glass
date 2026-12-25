@@ -7,7 +7,7 @@
 //    numbers to logs/client.log.
 // 3. The app, for a minute (`-stats YES` prints its numbers):
 //      xcrun devicectl device process launch --console --device <phone> \
-//        io.github.teajuw.macscreen -- -address <address> -stats YES | tee app.log
+//        <your app ID> -- -address <address> -stats YES | tee app.log
 // 4. node ios/compare.mjs <client.log> app.log
 //
 // Start with a fresh client.log: every session in it counts.
