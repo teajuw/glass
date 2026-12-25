@@ -73,6 +73,27 @@ final class TalkTests: XCTestCase {
         expectReply("Okay")
     }
 
+    /// A yes mustn't be asked for something that's partly out of sight without saying so.
+    @MainActor func testLongCommandSaysThereIsMore() {
+        say("hello")
+        XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["more"].exists)
+        app.buttons["Yes"].tap()
+        expectReply("All done")
+
+        say(String(repeating: "a long command ", count: 40) + "the end")
+        XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 20))
+        shoot("sideways-long")
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["more"].waitForNonExistence(timeout: 5))
+        shoot("sideways-long-end")
+        app.buttons["Yes"].tap()
+        XCUIDevice.shared.orientation = .portrait
+        expectReply("All done")
+    }
+
     @MainActor func testSideways() {
         say("hello there")
         XCTAssertTrue(app.buttons["Yes"].waitForExistence(timeout: 20))

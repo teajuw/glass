@@ -10,5 +10,7 @@
 	<string>To turn what you say to Claude into text, on this phone.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>To show a computer on this network.</string>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 </dict>
 </plist>

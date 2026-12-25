@@ -127,11 +127,7 @@ struct Approval: View {
                 }
             }
             if !ask.detail.isEmpty {
-                ScrollView {
-                    Text(ask.detail).font(.footnote.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: upright ? 160 : 90).fixedSize(horizontal: false, vertical: true)
-                .scrollBounceBehavior(.basedOnSize)
+                Detail(text: ask.detail).frame(maxHeight: upright ? 160 : 90).fixedSize(horizontal: false, vertical: true)
             }
             if let question = ask.question {
                 ScrollView {
@@ -173,6 +169,33 @@ struct Approval: View {
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// What a yes would allow. While some of it is out of sight below, an arrow says so and goes there.
+private struct Detail: View {
+    let text: String
+    @State private var position = ScrollPosition()
+    @State private var more = false
+
+    var body: some View {
+        ScrollView {
+            Text(text).font(.footnote.monospaced()).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollPosition($position)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY < $0.contentSize.height - 4 } action: { more = $1 }
+        .overlay(alignment: .bottom) {
+            if more {
+                Button { withAnimation { position.scrollTo(edge: .bottom) } } label: {
+                    Image(systemName: "chevron.down").font(.footnote.weight(.bold))
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .bottom)
+                        .background(LinearGradient(colors: [Palette.asking.opacity(0), Palette.asking], startPoint: .top, endPoint: .center))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityLabel("More below").accessibilityIdentifier("more")
+            }
+        }
     }
 }
 
