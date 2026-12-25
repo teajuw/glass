@@ -36,7 +36,9 @@ Trevor: Safari's layout sideways "is janked". Screenshots of both show why, and 
 - **Safari:** its address and tab bars take about the top quarter. The call screen's panel (pull request 1, running on that laptop) takes the right 45%. The Mac's screen gets what's left, with its bottom edge cut off.
 - **The app:** the Mac's screen fills the full height, with black at both sides because the phone is wider. The numbers covered the picture's top left corner, so they now stack in the black part.
 
-The app read 21 frames a second in that screenshot, while the Mac's menu bar counted two viewers. Glass sends every viewer the same video at the rate the slowest one can take, so the second viewer is a likely cause, not a confirmed one.
+The app read 21 frames a second in that screenshot. The likely cause is that it had only just connected. The laptop's log shows Glass starting the app at 4 Mbps, a rate at which it sends at most 30 frames a second, and reaching 30 Mbps about two seconds later. The app was only on for 8 seconds then. Safari was still connected too, but the bitrate climbed all the same. The log has no measured frame rate, so this isn't confirmed.
+
+After the fixes from the review, the app was built for iPhone and tried in the simulator only: it goes live, reopens the last computer at launch, stays closed after Close, and explains a wrong address. The stacked numbers fit beside a 16:10 screen, and still cover the edge of a 16:9 one.
 
 ## Different from the plan
 

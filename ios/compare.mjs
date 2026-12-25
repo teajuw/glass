@@ -2,7 +2,9 @@
 // one reports: captured on the computer to decoded (the app) or drawn (Safari) on the phone.
 //
 // 1. A fake computer with a picture that always moves (never the real screen):
-//      GLASS_TEST_BENCH=anim GLASS_TEST_SIZE=1920x1080 glass --test --http-port 21777 --wt-port 21778
+//      GLASS_TEST_BENCH=anim GLASS_TEST_SIZE=1920x1080 GLASS_CONFIG_DIR=/tmp/fake-glass \
+//        glass --test --http-port 21777 --wt-port 21778 --log-dir /tmp/fake-glass/logs
+//    (Its own folder: sharing the real Glass's breaks that one's `glass` commands.)
 // 2. Safari on the phone: open it for a minute, then close the tab. The host writes Safari's
 //    numbers to logs/client.log.
 // 3. The app, for a minute (`-stats YES` prints its numbers):

@@ -21,8 +21,16 @@ it) and put your team's ID and an app ID
 of your own there. A free Apple account works, but the app stops opening after
 7 days and has to be installed again.
 
-**Against a fake computer:** `glass --test --http-port 21777 --wt-port 21778`, then in the
-simulator open `127.0.0.1:21777`.
+**Against a fake computer:** give it a settings folder of its own. Without one it shares the
+real Glass's, and that Mac's `glass` commands lose the real one until it restarts.
+
+```sh
+export GLASS_CONFIG_DIR=/tmp/fake-glass
+glass --test --http-port 21777 --wt-port 21778 --log-dir /tmp/fake-glass/logs
+```
+
+In the simulator open `127.0.0.1:21777/#t=<token>`; `glass token`, with the same
+`GLASS_CONFIG_DIR`, prints the token.
 
 An address can carry a token (`mac:8080/#t=…`). The viewer remembers the token in the app's
 private folder; the app keeps only the address.
