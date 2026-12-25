@@ -21,13 +21,26 @@ it) and put your team's ID and an app ID
 of your own there. A free Apple account works, but the app stops opening after
 7 days and has to be installed again.
 
-**Against a fake computer, with a stand-in for Claude:**
-`GLASS_CLAUDE_PATH="$PWD/tests/e2e/fixtures/fake-claude.mjs" glass --test --http-port 21777 --wt-port 21778`,
-then in the simulator open `127.0.0.1:21777`.
+**Against a fake computer, with a stand-in for Claude:** give it a settings folder of its own.
+Without one it shares the real Glass's, and that Mac's `glass` commands lose the real one until
+it restarts.
+
+```sh
+export GLASS_CONFIG_DIR=/tmp/fake-glass
+export GLASS_CLAUDE_PATH="$PWD/tests/e2e/fixtures/fake-claude.mjs"
+glass --test --http-port 21777 --wt-port 21778 --log-dir /tmp/fake-glass/logs
+```
+
+In the simulator open `127.0.0.1:21777/#t=<token>`; `glass token`, with the same
+`GLASS_CONFIG_DIR`, prints the token.
 
 **Tests:** `ios/tests/run.sh` for the conversation, on the Mac itself. With that fake computer
 running, the whole app in the simulator:
-`TEST_RUNNER_GLASS=127.0.0.1:21777 xcodebuild test -project ios/MacScreen.xcodeproj -scheme MacScreenUITests -destination 'platform=iOS Simulator,name=iPhone 17 Pro'`.
+
+```sh
+TEST_RUNNER_GLASS='127.0.0.1:21777/#t=<token>' xcodebuild test -project ios/MacScreen.xcodeproj \
+  -scheme MacScreenUITests -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+```
 
 Launch with `-stats YES` to see the delay and frames a second. Answers to Claude's questions
 are kept in the app's private folder on the phone, in `answers.jsonl`.
