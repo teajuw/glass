@@ -1,6 +1,6 @@
 # Intent: the Mac's live screen in a native iPhone app
 
-Author: Trevor, drafted by Claude. Status: draft, waiting for Trevor's yes.
+Author: Trevor, drafted by Claude. Status: accepted by Trevor, 2026-12-25.
 
 ## Problem
 
@@ -33,7 +33,10 @@ Trevor's iPhone and one Mac. The Mac mini is the likely build machine once Xcode
 - No spending: a free Apple account can put the app on one phone, but it has to be reinstalled every 7 days.
 - This repo is public, so no machine names, addresses or keys in the code.
 
+## Decided
+
+The app must feel at least as quick as Safari to pass. Any live picture is not enough.
+
 ## Open questions
 
-1. Is "at least as quick as Safari" the right bar, or is any live picture enough for a first test?
-2. If the shared viewer won't run after a fair try, do we stop and talk? Suggestion: yes, before falling back to web video inside an app.
+If the shared viewer won't run after a fair try, do we stop and talk? Suggestion: yes, before falling back to web video inside an app.
