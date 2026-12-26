@@ -60,6 +60,8 @@ pub(crate) struct Focus {
     pub editable: bool,
     pub role: Option<String>,
     pub name: Option<String>,
+    /// A text field's text, except a password's.
+    pub value: Option<String>,
 }
 
 /// The computer, as far as this needs to know it.
@@ -145,15 +147,34 @@ fn pressing(t: &Target) -> Verdict {
     if t.chain.iter().any(says_so) || (unnamed && t.chain.iter().any(|(r, _)| BUTTONS.contains(&r.as_str()))) { Ask } else { Judge }
 }
 
-/// A plain page opens. An address that carries a lot out with it, or says it does something
-/// when opened, is judged.
+/// The longest address or search that isn't judged: past it, it could carry something out.
+const PLAIN_LENGTH: usize = 200;
+
+/// A plain page opens. An address that could carry something out with it, or says it does
+/// something when opened, is judged.
 fn visiting(url: &str) -> Verdict {
     let url = url.trim().to_lowercase();
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Ask;
     }
-    let sent = url.find(['?', '#']).map_or(0, |i| url.len() - i);
-    if sent > 200 || has_word(&url, ACTING_ADDRESS) { Judge } else { Fine }
+    if url.len() > PLAIN_LENGTH || has_word(&url, ACTING_ADDRESS) { Judge } else { Fine }
+}
+
+/// The same for what's in a browser's address bar or a page's search field on return.
+/// `None`: not known.
+fn looking_up(text: Option<&str>) -> Verdict {
+    let Some(text) = text.map(|t| t.trim().to_lowercase()) else { return Judge };
+    if text.starts_with("https://") || text.starts_with("http://") {
+        return visiting(&text);
+    }
+    if ["javascript:", "file:", "data:"].iter().any(|s| text.starts_with(s)) {
+        return Ask;
+    }
+    // Words to search for may well say delete. An address has no spaces.
+    let address = !text.contains(char::is_whitespace) && text.contains(['.', '/', ':']);
+    // A name before a colon may be a link that opens an app.
+    let link = address && text.split_once(':').is_some_and(|(name, rest)| !name.contains(['.', '/']) && !rest.starts_with(|c: char| c.is_ascii_digit()));
+    if text.len() > PLAIN_LENGTH || link || (address && has_word(&text, ACTING_ADDRESS)) { Judge } else { Fine }
 }
 
 fn each_step(bundle: &str) -> bool {
@@ -201,6 +222,8 @@ fn go_over(tool: &str, input: &Value, computer: &dyn Computer, seen: &mut Seen) 
     // that what's on the screen now says nothing about the steps after it.
     let mut front: Option<String> = None;
     let mut typing = Typing::Unknown;
+    // What's in the field, where return looks it up. None when that isn't known.
+    let mut lookup: Option<String> = Some(String::new());
     let mut acted = false;
     let mut pointed = false;
     let known = |bundle: &str| (!bundle.is_empty() && !each_step(bundle)).then_some(());
@@ -227,6 +250,7 @@ fn go_over(tool: &str, input: &Value, computer: &dyn Computer, seen: &mut Seen) 
             // Known only if nothing has happened since.
             let f = computer.focus().filter(|_| !acted)?;
             typing = if f.editable { field(f.role.as_deref(), f.name.as_deref()) } else { Typing::Unknown };
+            lookup = Some(f.value.unwrap_or_default());
             front = Some(f.bundle);
         }
         let is = |list: &[&str]| front.as_deref().is_some_and(|b| list.contains(&b));
@@ -268,6 +292,7 @@ fn go_over(tool: &str, input: &Value, computer: &dyn Computer, seen: &mut Seen) 
                     v => v,
                 };
                 typing = if tool == "press" { into(&t) } else { Typing::Unknown };
+                lookup = Some(String::new());
                 front = Some(t.bundle);
                 verdict
             }
@@ -289,6 +314,7 @@ fn go_over(tool: &str, input: &Value, computer: &dyn Computer, seen: &mut Seen) 
                     known(&t.bundle)?;
                     let verdict = pressing(&t);
                     typing = into(&t);
+                    lookup = Some(String::new());
                     front = Some(t.bundle);
                     verdict
                 }
@@ -302,8 +328,16 @@ fn go_over(tool: &str, input: &Value, computer: &dyn Computer, seen: &mut Seen) 
                     _ => format!("Type {text:?}"),
                 });
                 known(front.as_deref().unwrap_or(""))?;
-                let writing = is(WRITING) && typing == Typing::Text;
-                if (writing || typing == Typing::Lookup) && !text.contains('\t') { Fine } else { Judge }
+                if let Some(l) = &mut lookup {
+                    l.push_str(text);
+                }
+                match typing {
+                    _ if text.contains('\t') => Judge,
+                    Typing::Text if is(WRITING) => Fine,
+                    Typing::Lookup if line && is(BROWSERS) => looking_up(lookup.as_deref()),
+                    Typing::Lookup => Fine,
+                    _ => Judge,
+                }
             }
             "press_keys" => {
                 let keys = s("keys").unwrap_or("").to_lowercase().replace(' ', "").replace("command", "cmd");
@@ -311,10 +345,20 @@ fn go_over(tool: &str, input: &Value, computer: &dyn Computer, seen: &mut Seen) 
                 seen.steps.push(format!("Press {keys}"));
                 known(front.as_deref().unwrap_or(""))?;
                 let fine = match keys {
+                    "return" | "enter" if typing == Typing::Lookup && is(BROWSERS) => match looking_up(lookup.as_deref()) {
+                        Ask => return None,
+                        v => v == Fine,
+                    },
                     "return" | "enter" => typing == Typing::Lookup || (is(WRITING) && typing == Typing::Text),
                     "delete" | "backspace" | "space" => typing != Typing::Unknown,
                     k => PLAIN_KEYS.contains(&k) || SWITCH_KEYS.contains(&k) || arrow(k),
                 };
+                match keys {
+                    "cmd+l" | "cmd+t" | "cmd+f" => lookup = Some(String::new()),
+                    // From the clipboard, or from before.
+                    "cmd+v" | "cmd+z" | "cmd+shift+z" => lookup = None,
+                    _ => {}
+                }
                 typing = match keys {
                     "cmd+l" | "cmd+t" if is(BROWSERS) => Typing::Lookup,
                     "cmd+f" => Typing::Lookup,
@@ -467,7 +511,7 @@ mod tests {
         thing(bundle, "button", name)
     }
     fn see((bundle, editable): (&str, bool), there: Option<Target>, tool: &str, input: Value) -> Seen {
-        let focus = Focus { bundle: bundle.into(), editable, role: Some("textarea".into()), name: None };
+        let focus = Focus { bundle: bundle.into(), editable, role: Some("textarea".into()), name: None, value: None };
         look(tool, &input, &Fake { focus, there })
     }
     fn ask(front: (&str, bool), there: Option<Target>, tool: &str, input: Value) -> Verdict {
@@ -566,6 +610,34 @@ mod tests {
         assert_eq!(seen.steps, ["Click textarea \"Message\"", "Type \"On my way\"", "Press return"]);
         let q = question(Some(("Messages".into(), "window \"Sam\"\n".into())), "Tell Sam", &seen.steps);
         assert_eq!(q, "App: Messages\nOn screen:\nwindow \"Sam\"\nPerson asked: Tell Sam\nNext steps:\n1. Click textarea \"Message\"\n2. Type \"On my way\"\n3. Press return");
+    }
+
+    #[test]
+    fn an_address_counts_the_same_typed_as_opened() {
+        let long = format!("https://example.com/{}", "a".repeat(3000));
+        for (url, verdict) in [
+            ("https://example.com/news", Fine), ("https://example.com/unsubscribe?id=7", Judge), (long.as_str(), Judge), ("file:///etc/hosts", Ask),
+        ] {
+            assert_eq!(ask((TEXT, true), None, "open", json!({ "url": url })), verdict, "{url}");
+            let typed = |last: Value, text: &str| {
+                let mut steps = vec![json!({"tool": "press_keys", "keys": "cmd+l"}), json!({"tool": "type_text", "text": text})];
+                steps.extend(last.is_object().then_some(last));
+                ask((SAFARI, false), None, "batch", json!({ "steps": steps }))
+            };
+            assert_eq!(typed(json!({"tool": "press_keys", "keys": "return"}), url), verdict, "{url}");
+            assert_eq!(typed(Value::Null, &format!("{url}\n")), verdict, "{url}");
+            // Typed in one call, entered in the next.
+            let focus = Focus { bundle: SAFARI.into(), editable: true, role: Some("searchfield".into()), name: None, value: Some(url.into()) };
+            assert_eq!(look("press_keys", &json!({"keys": "return"}), &Fake { focus, there: None }).verdict, verdict, "{url}");
+        }
+        // In pieces, and from the clipboard.
+        let go = |steps: Value| ask((SAFARI, false), None, "batch", json!({ "steps": steps }));
+        let (bar, enter) = (json!({"tool": "press_keys", "keys": "cmd+l"}), json!({"tool": "press_keys", "keys": "return"}));
+        assert_eq!(go(json!([bar, {"tool": "type_text", "text": "example.com/unsub"}, {"tool": "type_text", "text": "scribe"}, enter])), Judge);
+        assert_eq!(go(json!([bar, {"tool": "press_keys", "keys": "cmd+v"}, enter])), Judge);
+        assert_eq!(looking_up(Some("how to delete a page in Word")), Fine);
+        assert_eq!(looking_up(Some("localhost:3000")), Fine);
+        assert_eq!(looking_up(Some("facetime://ann@example.com")), Judge);
     }
 
     #[test]
