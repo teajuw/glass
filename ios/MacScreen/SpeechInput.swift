@@ -140,7 +140,8 @@ private enum Recognizer {
             // The phone's region can be one the model doesn't know, where its languages are known.
             for wanted in [Locale.current] + Locale.preferredLanguages.map(Locale.init(identifier:)) {
                 if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) {
-                    return .new(SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: []))
+                    // Without `fastResults` words come seconds late, too late to tell an unfinished sentence.
+                    return .new(SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: []))
                 }
             }
         }
