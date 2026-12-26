@@ -840,7 +840,8 @@ pub fn chain_at(x: f64, y: f64) -> Option<(i32, bool, Vec<(String, Option<String
             .or_else(|| text("AXDescription"))
             .or_else(|| if role == "AXStaticText" { text("AXValue") } else { None })
             .or_else(|| text("AXHelp"));
-        chain.push((short_role(&role, None), named));
+        let subrole = el.attr("AXSubrole").ok().and_then(|s| s.string());
+        chain.push((short_role(&role, subrole.as_deref()), named));
         let Ok(parent) = el.attr("AXParent") else { break };
         el = Element::from(parent);
     }

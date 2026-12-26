@@ -867,7 +867,7 @@ fn reviewed(id: u64, run: u64, request: String, mut event: Value, input: Value, 
         return;
     }
     if verdict == apps::Verdict::Covered || chat.mode == "bypassPermissions" {
-        tracing::info!("chats: chat {id}: {} goes ahead, covered by an earlier yes", event["name"].as_str().unwrap_or("a step"));
+        tracing::info!("chats: chat {id}: {} goes ahead: harmless, or covered by an earlier yes", event["name"].as_str().unwrap_or("a step"));
         if let Some(p) = &mut chat.proc {
             p.answer(&request, &input, true, None, None);
         }

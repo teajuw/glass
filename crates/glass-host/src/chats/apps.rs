@@ -1,7 +1,9 @@
 //! One yes for each app. In a chat that asks first, Claude Code asks about every step on
 //! the screen. Here, the person's first yes to an app covers ordinary steps in it for the
 //! rest of that chat, and only what matters is still asked: anything that may send, buy or
-//! delete, and anything that can't be told apart from that.
+//! delete, and anything that can't be told apart from that. Steps that change nothing
+//! (bringing an app to the front, scrolling, moving the pointer, resizing a window with its
+//! own buttons) aren't asked about at all, in any app.
 //!
 //! This reads what an app says about itself (names of buttons, what has the keyboard), so
 //! it's a filter, not a wall: a button with a harmless name can still do harm. In doubt it
@@ -74,6 +76,12 @@ const WEIGHTY: &[&str] = &[
     "confirm", "agree", "accept", "approve", "sign", "allow", "authorize", "authorise", "grant", "enable", "merge", "deploy", "install", "uninstall", "upload", "run", "schedule",
     "ok", "okay", "yes", "continue", "proceed", "finish", "done", "don't", "don’t",
 ];
+
+/// Roles of a window's own minimize, zoom and full screen buttons. Closing isn't one.
+const WINDOW_BUTTONS: &[&str] = &["minimizebutton", "zoombutton"];
+
+/// Apps someone made from a script: opening one runs it.
+const RUN_WHEN_OPENED: &[&str] = &["com.apple.automator.", "com.apple.scripteditor.id.", "com.apple.shortcuts."];
 
 /// Keys that only move, edit text, or open and close things that ask before losing work.
 const PLAIN_KEYS: &[&str] = &[
@@ -150,6 +158,15 @@ fn judge(tool: &str, input: &Value, covered: &HashSet<String>, computer: &dyn Co
                 let name = app.unwrap_or("your browser").to_owned();
                 front = Some((bundle.clone(), name.clone()));
                 typing = if writes(&front) { Typing::Text } else { Typing::Unknown };
+                // Bringing an app to the front does nothing in it. A web page may.
+                if app.is_some() {
+                    let id = bundle.to_lowercase();
+                    if bundle.is_empty() || RUN_WHEN_OPENED.iter().any(|r| id.starts_with(r)) {
+                        return Verdict::Ask;
+                    }
+                    acted = true;
+                    continue;
+                }
                 (bundle, name)
             }
             "press" | "set_value" => {
@@ -160,20 +177,33 @@ fn judge(tool: &str, input: &Value, covered: &HashSet<String>, computer: &dyn Co
                 typing = if tool == "press" && t.editable { Typing::Text } else { Typing::Unknown };
                 (t.bundle, t.app)
             }
-            "click" | "scroll" | "move_pointer" => {
+            "scroll" | "move_pointer" => {
+                // The first point is the only one looked up, and this one took it.
+                pointed = true;
+                continue;
+            }
+            "click" => {
                 // After another step, something else may be there by then.
                 // Only the first point was looked up.
                 if acted || std::mem::replace(&mut pointed, true) {
                     return Verdict::Ask;
                 }
                 let Some(t) = computer.at_point() else { return Verdict::Ask };
-                if tool == "click" {
-                    // Other buttons open menus and drop links: ordinary clicks only.
-                    if target_matters(&t) || s("button").is_some_and(|b| b != "left") {
-                        return Verdict::Ask;
-                    }
-                    typing = if t.editable { Typing::Text } else { Typing::Unknown };
-                    front = Some((t.bundle.clone(), t.app.clone()));
+                // Other buttons open menus and drop links: ordinary clicks only.
+                if s("button").is_some_and(|b| b != "left") {
+                    return Verdict::Ask;
+                }
+                let window = t.chain.first().is_some_and(|(role, _)| WINDOW_BUTTONS.contains(&role.as_str()));
+                if !window && target_matters(&t) {
+                    return Verdict::Ask;
+                }
+                typing = if t.editable { Typing::Text } else { Typing::Unknown };
+                front = Some((t.bundle.clone(), t.app.clone()));
+                if window {
+                    // Minimized, it leaves another window in front: which isn't known.
+                    front = Some(Default::default());
+                    acted = true;
+                    continue;
                 }
                 (t.bundle, t.app)
             }
@@ -207,7 +237,7 @@ fn judge(tool: &str, input: &Value, covered: &HashSet<String>, computer: &dyn Co
             }
             _ => return Verdict::Ask,
         };
-        acted |= !matches!(tool, "scroll" | "move_pointer");
+        acted = true;
         if each_step(&used.0) {
             return Verdict::Ask;
         }
@@ -304,6 +334,7 @@ mod tests {
                 Some("TextEdit") => Some(TEXT.into()),
                 Some("Mail") => Some(MAIL.into()),
                 Some("Terminal") => Some("com.apple.Terminal".into()),
+                Some("Script") => Some("com.apple.ScriptEditor.id.Tidy".into()),
                 None => Some(SAFARI.into()),
                 _ => None,
             }
@@ -332,7 +363,36 @@ mod tests {
         assert_eq!(first, Verdict::Apps(vec![(TEXT.into(), "TextEdit".into())]));
         assert_eq!(judge("batch", &haiku(), &[TEXT.to_string()].into(), &computer), Verdict::Covered);
         // Another app isn't.
-        assert!(matches!(judge("open", &json!({"app": "Mail"}), &[TEXT.to_string()].into(), &computer), Verdict::Apps(_)));
+        let mail = json!({"steps": [{"tool": "open", "app": "Mail"}, {"tool": "press_keys", "keys": "cmd+n"}]});
+        assert!(matches!(judge("batch", &mail, &[TEXT.to_string()].into(), &computer), Verdict::Apps(_)));
+    }
+
+    #[test]
+    fn steps_that_change_nothing_arent_asked_about() {
+        let none = HashSet::new();
+        let at = |there| Fake { front: (MAIL, false), there };
+        // Even in an app asked about each time, but not what comes after.
+        for app in ["TextEdit", "Terminal"] {
+            assert_eq!(judge("open", &json!({ "app": app }), &none, &at(None)), Verdict::Covered, "{app}");
+        }
+        let run = json!({"steps": [{"tool": "open", "app": "Terminal"}, {"tool": "type_text", "text": "ls"}]});
+        assert_eq!(judge("batch", &run, &none, &at(None)), Verdict::Ask);
+        for tool in ["scroll", "move_pointer"] {
+            assert_eq!(judge(tool, &json!({"x": 1, "y": 1}), &none, &at(button("com.apple.Terminal", None))), Verdict::Covered, "{tool}");
+        }
+        // The window's own buttons, but not a page's button that calls itself one.
+        let zoom = Some(Target { chain: vec![("zoombutton".into(), None)], ..button(MAIL, None).unwrap() });
+        assert_eq!(judge("click", &json!({"x": 1, "y": 1}), &none, &at(zoom.clone())), Verdict::Covered);
+        assert_eq!(judge("click", &json!({"x": 1, "y": 1, "button": "right"}), &none, &at(zoom)), Verdict::Ask);
+        assert!(matches!(judge("click", &json!({"x": 1, "y": 1}), &none, &at(button(MAIL, Some("zoombutton")))), Verdict::Apps(_)));
+        let blind = json!({"steps": [{"tool": "click", "x": 1, "y": 1}, {"tool": "press_keys", "keys": "cmd+n"}]});
+        let zoom = Some(Target { chain: vec![("minimizebutton".into(), None)], ..button(MAIL, None).unwrap() });
+        assert_eq!(judge("batch", &blind, &[MAIL.to_string()].into(), &at(zoom)), Verdict::Ask);
+        // A web page, an app that runs a script, and one that isn't found still are.
+        assert!(matches!(judge("open", &json!({"url": "https://example.com"}), &none, &at(None)), Verdict::Apps(_)));
+        for app in ["Script", "Nope"] {
+            assert_eq!(judge("open", &json!({ "app": app }), &none, &at(None)), Verdict::Ask, "{app}");
+        }
     }
 
     #[test]
@@ -386,7 +446,8 @@ mod tests {
 
     #[test]
     fn terminals_and_claude_itself_are_asked_about_each_time() {
-        assert_eq!(ask((TEXT, true), None, "open", json!({"app": "Terminal"})), Verdict::Ask);
+        let run = json!({"steps": [{"tool": "open", "app": "Terminal"}, {"tool": "press_keys", "keys": "up"}]});
+        assert_eq!(ask((TEXT, true), None, "batch", run), Verdict::Ask);
         let covered = ["com.apple.finder", "com.anthropic.claudefordesktop"].map(String::from).into();
         for b in ["com.apple.finder", "com.anthropic.claudefordesktop"] {
             assert_eq!(judge("click", &json!({"x": 1, "y": 1}), &covered, &Fake { front: (TEXT, true), there: field(b) }), Verdict::Ask);
