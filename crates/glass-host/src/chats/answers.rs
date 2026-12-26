@@ -1,7 +1,10 @@
 //! How the person answered each question, kept on this computer to learn from later: one
 //! JSON object a line in `answers.jsonl`, next to the token, readable only by its owner.
+//! Off until the person wants it, as it holds what was on their screen: answers are kept
+//! while that file exists. An empty one turns it on, removing it turns it off.
 
 use std::io::Write;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -31,25 +34,20 @@ pub(super) fn keep_why(text: &str) {
 }
 
 fn append(line: Value) {
-    let path = crate::config_dir().join("answers.jsonl");
-    let write = || -> std::io::Result<()> {
-        std::fs::create_dir_all(crate::config_dir())?;
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > MOST) {
-            std::fs::rename(&path, path.with_file_name("answers.old.jsonl"))?;
-        }
-        let mut open = std::fs::OpenOptions::new();
-        open.create(true).append(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        writeln!(open.open(&path)?, "{line}")
-    };
-    // Tests answer questions too.
-    if cfg!(test) {
-        return;
-    }
-    if let Err(e) = write() {
+    if let Err(e) = add(&crate::config_dir().join("answers.jsonl"), &line) {
         tracing::warn!("chats: an answer wasn't kept: {e}");
     }
+}
+
+fn add(path: &Path, line: &Value) -> std::io::Result<()> {
+    let Ok(now) = std::fs::metadata(path) else { return Ok(()) };
+    if now.len() > MOST {
+        std::fs::rename(path, path.with_file_name("answers.old.jsonl"))?;
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    #[cfg(unix)]
+    f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    writeln!(f, "{line}")
 }
 
 #[cfg(test)]
@@ -62,5 +60,20 @@ mod tests {
         let e = entry(&q, "unclear", Some("what does it do?"));
         assert_eq!((e["answer"].as_str(), e["by"].as_str(), e["note"].as_str()), (Some("unclear"), Some("judge"), Some("what does it do?")));
         assert!(!e.to_string().contains('\n'), "one line");
+    }
+
+    #[test]
+    fn nothing_is_kept_until_the_file_is_there() {
+        let dir = std::env::temp_dir().join(format!("glass-answers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("answers.jsonl");
+        add(&path, &json!({"answer": "no"})).unwrap();
+        assert!(!path.exists());
+        std::fs::write(&path, "").unwrap();
+        add(&path, &json!({"answer": "yes"})).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"answer\":\"yes\"}\n");
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path).unwrap().permissions()) & 0o777, 0o600);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
