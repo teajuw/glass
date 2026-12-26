@@ -126,6 +126,12 @@ mod ax {
     pub fn focus() -> Option<super::Focus> {
         None
     }
+    pub fn chain_at(_: f64, _: f64) -> Option<(i32, bool, Vec<(String, Option<String>)>)> {
+        None
+    }
+    pub fn app_of(_: i32) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// What the OS calls the interface apps describe themselves through.
@@ -449,6 +455,48 @@ async fn current(r: &str) -> Result<(i32, Arc<Kept>, String, Option<[f64; 4]>), 
     }
     crate::grants::check_input(crate::grants::Target::App(pid)).map_err(Refused)?;
     Ok((pid, kept, what, frame))
+}
+
+/// The app with the keyboard: its bundle id and name, and whether it takes typing there.
+/// Blocks, as do the next two.
+pub(crate) fn front() -> Option<crate::chats::Focus> {
+    let f = ax::focus()?;
+    Some(crate::chats::Focus { bundle: f.bundle, editable: f.editable, role: f.role, name: f.name })
+}
+
+/// An app's window as text, for judging a step in it: its name, and what's on it, without
+/// refs. Blocks for up to about `within`.
+pub(crate) fn reading(app: Option<&str>, within: Duration) -> Option<(String, String)> {
+    let found = ax::find_app(app).ok()?;
+    let walk = ax::walk(&found, false, Budget { depth: MOST_DEPTH, nodes: 1500, until: Instant::now() + within }).ok()?;
+    let mut all = Vec::new();
+    for r in &walk.roots {
+        lines(r, 0, true, None, &mut all);
+    }
+    let mut text = String::new();
+    for (depth, n) in all.iter().filter(|(_, n)| n.role != "menubaritem") {
+        text += &line(*depth, n, None);
+        text.push('\n');
+        if text.len() > 6000 {
+            text += "(more isn't shown)\n";
+            break;
+        }
+    }
+    (!text.is_empty()).then_some((found.name, text))
+}
+
+/// What a ref names, from the snapshot it came from (acting on it checks it's still that).
+pub(crate) fn target(r: &str) -> Option<crate::chats::Target> {
+    let (pid, _, kept) = resolve(r).ok()?;
+    let (bundle, _) = ax::app_of(pid)?;
+    Some(crate::chats::Target { bundle, editable: kept.editable, chain: vec![(kept.role.clone(), kept.name.clone())] })
+}
+
+/// What's at a global point.
+pub(crate) fn target_at(x: f64, y: f64) -> Option<crate::chats::Target> {
+    let (pid, editable, chain) = ax::chain_at(x, y)?;
+    let (bundle, _) = ax::app_of(pid)?;
+    Some(crate::chats::Target { bundle, editable, chain })
 }
 
 fn center(frame: Option<[f64; 4]>) -> Option<(f64, f64)> {
