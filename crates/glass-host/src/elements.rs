@@ -461,7 +461,7 @@ async fn current(r: &str) -> Result<(i32, Arc<Kept>, String, Option<[f64; 4]>), 
 /// Blocks, as do the next two.
 pub(crate) fn front() -> Option<crate::chats::Focus> {
     let f = ax::focus()?;
-    Some(crate::chats::Focus { bundle: f.bundle, editable: f.editable, role: f.role, name: f.name })
+    Some(crate::chats::Focus { bundle: f.bundle, editable: f.editable, role: f.role, name: f.name, value: f.value })
 }
 
 /// An app's window as text, for judging a step in it: its name, and what's on it, without
