@@ -464,6 +464,27 @@ pub(crate) fn front() -> Option<crate::chats::Focus> {
     Some(crate::chats::Focus { bundle: f.bundle, editable: f.editable, role: f.role, name: f.name })
 }
 
+/// An app's window as text, for judging a step in it: its name, and what's on it, without
+/// refs. Blocks for up to about `within`.
+pub(crate) fn reading(app: Option<&str>, within: Duration) -> Option<(String, String)> {
+    let found = ax::find_app(app).ok()?;
+    let walk = ax::walk(&found, false, Budget { depth: MOST_DEPTH, nodes: 1500, until: Instant::now() + within }).ok()?;
+    let mut all = Vec::new();
+    for r in &walk.roots {
+        lines(r, 0, true, None, &mut all);
+    }
+    let mut text = String::new();
+    for (depth, n) in all.iter().filter(|(_, n)| n.role != "menubaritem") {
+        text += &line(*depth, n, None);
+        text.push('\n');
+        if text.len() > 6000 {
+            text += "(more isn't shown)\n";
+            break;
+        }
+    }
+    (!text.is_empty()).then_some((found.name, text))
+}
+
 /// What a ref names, from the snapshot it came from (acting on it checks it's still that).
 pub(crate) fn target(r: &str) -> Option<crate::chats::Target> {
     let (pid, _, kept) = resolve(r).ok()?;
