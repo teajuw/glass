@@ -35,6 +35,7 @@ struct Point {
 unsafe extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> *const c_void;
     fn AXUIElementCreateSystemWide() -> *const c_void;
+    fn AXUIElementCopyElementAtPosition(app: *const c_void, x: f32, y: f32, element: *mut *const c_void) -> AXError;
     fn AXUIElementCopyAttributeValue(element: *const c_void, attribute: *const c_void, value: *mut *const c_void) -> AXError;
     fn AXUIElementCopyMultipleAttributeValues(element: *const c_void, attributes: *const c_void, options: u32, values: *mut *const c_void) -> AXError;
     fn AXUIElementCopyActionNames(element: *const c_void, names: *mut *const c_void) -> AXError;
@@ -812,6 +813,44 @@ pub fn look(el: &Element) -> Option<Now> {
     let size = el.attr("AXSize").ok().and_then(|p| p.pair(AX_SIZE));
     let frame = pos.zip(size).map(|((x, y), (w, h))| [x, y, w, h]);
     Some(Now { role: short_role(&role, subrole.as_deref()), name, enabled, frame })
+}
+
+/// What's at a global point: its app, whether it's a text field, and the role and name of it
+/// and of what it's in, up to its window (a button's icon says nothing, its button does).
+pub fn chain_at(x: f64, y: f64) -> Option<(i32, bool, Vec<(String, Option<String>)>)> {
+    // SAFETY: a new reference, ours.
+    let system = Element(Cf::owned(unsafe { AXUIElementCreateSystemWide() })?);
+    let mut out: *const c_void = std::ptr::null();
+    // SAFETY: valid element; the one found is ours to release (on drop).
+    if unsafe { AXUIElementCopyElementAtPosition(system.0.ptr(), x as f32, y as f32, &mut out) } != AX_OK {
+        return None;
+    }
+    let mut el = Element::from(Cf::owned(out)?);
+    let pid = el.pid()?;
+    let editable = el.role().is_some_and(|r| EDITABLE.contains(&r.as_str()));
+    let mut chain = Vec::new();
+    for _ in 0..6 {
+        let role = el.role()?;
+        // A window's or page's title says nothing about what a click in it does.
+        if matches!(role.as_str(), "AXWindow" | "AXSheet" | "AXWebArea" | "AXApplication" | "AXMenuBar") {
+            break;
+        }
+        let text = |a: &str| el.attr(a).ok().and_then(|v| v.string()).filter(|s| !s.trim().is_empty());
+        let named = text("AXTitle")
+            .or_else(|| text("AXDescription"))
+            .or_else(|| if role == "AXStaticText" { text("AXValue") } else { None })
+            .or_else(|| text("AXHelp"));
+        chain.push((short_role(&role, None), named));
+        let Ok(parent) = el.attr("AXParent") else { break };
+        el = Element::from(parent);
+    }
+    Some((pid, editable, chain))
+}
+
+/// An app's bundle id and name.
+pub fn app_of(pid: i32) -> Option<(String, String)> {
+    let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    Some((app.bundleIdentifier()?.to_string(), app.localizedName().map(|n| n.to_string()).unwrap_or_default()))
 }
 
 /// Presses an element: its press action, or whichever it has of confirm, pick and open, or
