@@ -11,7 +11,7 @@ case $platform in
   iphonesimulator) target=aarch64-apple-ios-sim ;;
   *) echo "error: no Rust target for $platform" >&2; exit 1 ;;
 esac
-export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
+export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-26.0}"
 # Build scripts run on the Mac: the phone's SDK, which Xcode exports, would break their linking.
 # (cc and rustc find the phone's own by themselves.)
 unset SDKROOT
