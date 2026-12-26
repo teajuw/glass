@@ -459,23 +459,23 @@ async fn current(r: &str) -> Result<(i32, Arc<Kept>, String, Option<[f64; 4]>), 
 
 /// The app with the keyboard: its bundle id and name, and whether it takes typing there.
 /// Blocks, as do the next two.
-pub(crate) fn front() -> Option<(String, String, bool)> {
+pub(crate) fn front() -> Option<crate::chats::Focus> {
     let f = ax::focus()?;
-    Some((f.bundle, f.app, f.editable))
+    Some(crate::chats::Focus { bundle: f.bundle, editable: f.editable, role: f.role, name: f.name })
 }
 
 /// What a ref names, from the snapshot it came from (acting on it checks it's still that).
 pub(crate) fn target(r: &str) -> Option<crate::chats::Target> {
-    let (pid, app, kept) = resolve(r).ok()?;
+    let (pid, _, kept) = resolve(r).ok()?;
     let (bundle, _) = ax::app_of(pid)?;
-    Some(crate::chats::Target { bundle, app, editable: kept.editable, chain: vec![(kept.role.clone(), kept.name.clone())] })
+    Some(crate::chats::Target { bundle, editable: kept.editable, chain: vec![(kept.role.clone(), kept.name.clone())] })
 }
 
 /// What's at a global point.
 pub(crate) fn target_at(x: f64, y: f64) -> Option<crate::chats::Target> {
     let (pid, editable, chain) = ax::chain_at(x, y)?;
-    let (bundle, app) = ax::app_of(pid)?;
-    Some(crate::chats::Target { bundle, app, editable, chain })
+    let (bundle, _) = ax::app_of(pid)?;
+    Some(crate::chats::Target { bundle, editable, chain })
 }
 
 fn center(frame: Option<[f64; 4]>) -> Option<(f64, f64)> {

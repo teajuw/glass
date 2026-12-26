@@ -7,7 +7,7 @@ mod apps;
 mod claude;
 pub(crate) mod codex;
 mod programs;
-pub(crate) use apps::Target;
+pub(crate) use apps::{Focus, Target};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -334,10 +334,6 @@ struct Chat {
     asks: HashMap<String, Value>,
     /// Questions being looked at (`apps::review`), not up yet.
     checking: HashSet<String>,
-    /// The apps a yes to each open question covers, by bundle id.
-    offers: HashMap<String, Vec<String>>,
-    /// Apps the person has said yes to in this chat.
-    apps: HashSet<String>,
     /// Settings asked for but not yet confirmed: the request, and what to go back to.
     undo: HashMap<String, (Option<String>, Option<Option<String>>)>,
     updated: u64,
@@ -475,9 +471,6 @@ pub async fn handle(msg: ClientChat, out: &mpsc::UnboundedSender<ServerMsg>) -> 
             let chat = chats.get_mut(&id).context("That chat is gone.")?;
             // Answered already, here or on another device.
             let Some(input) = chat.asks.remove(&request) else { return Ok(()) };
-            // Only a yes is remembered.
-            let offered = chat.offers.remove(&request).filter(|_| allow);
-            chat.apps.extend(offered.into_iter().flatten());
             if let Some(p) = &mut chat.proc {
                 p.answer(&request, &input, allow, answers.as_ref(), note.as_deref());
             }
@@ -596,8 +589,6 @@ fn start(agent: Agent, cwd: &str, model: Option<String>, mode: Option<String>, t
         working: false,
         asks: HashMap::new(),
         checking: HashSet::new(),
-        offers: HashMap::new(),
-        apps: HashSet::new(),
         undo: HashMap::new(),
         updated: now_ms(),
         turn: None,
@@ -743,15 +734,19 @@ fn on_line(id: u64, run: u64, line: &str) {
                     p.answer(&request, &input, true, None, None);
                 }
             }
-            // A step on the screen may be in an app already said yes to.
+            Out::Ask { request, event, input } if agent == Agent::Claude && event["name"].as_str().is_some_and(apps::asks_the_person) => {
+                if let Some(p) = &mut chat.proc {
+                    p.answer(&request, &input, true, None, None);
+                }
+            }
+            // Most steps on the screen needn't be asked about.
             Out::Ask { request, event, input }
                 if agent == Agent::Claude && chat.mode == "default" && event["name"].as_str().and_then(apps::screen_tool).is_some() =>
             {
                 chat.checking.insert(request.clone());
-                let covered = chat.apps.clone();
                 tokio::spawn(async move {
                     let tool = event["name"].as_str().and_then(apps::screen_tool).unwrap_or_default();
-                    let verdict = apps::review(tool, &input, covered).await;
+                    let verdict = apps::review(tool, &input).await;
                     reviewed(id, run, request, event, input, verdict);
                 });
             }
@@ -761,7 +756,6 @@ fn on_line(id: u64, run: u64, line: &str) {
             }
             Out::Cancel(request) => {
                 chat.checking.remove(&request);
-                chat.offers.remove(&request);
                 if chat.asks.remove(&request).is_some() {
                     emit(chat, json!({"kind": "answered", "request": request, "cancelled": true}));
                     changed = true;
@@ -795,7 +789,6 @@ fn on_line(id: u64, run: u64, line: &str) {
                 // A question it was waiting on no longer is.
                 chat.asks.clear();
                 chat.checking.clear();
-                chat.offers.clear();
                 chat.undo.clear();
                 // A long turn's end is worth a notification (a short one, you saw).
                 if chat.turn.take().is_some_and(|t| t.elapsed() >= NOTIFY_AFTER) {
@@ -855,9 +848,9 @@ fn put_up(chat: &mut Chat, request: String, event: Value, input: Value) {
     crate::push::activity(&format!("{} is asking", chat.agent.name()), &chat.title, &format!("chat-ask-{}", chat.id));
 }
 
-/// A question about a step on the screen has been looked at: answers it if an earlier yes
-/// covers it, or puts it up.
-fn reviewed(id: u64, run: u64, request: String, mut event: Value, input: Value, verdict: apps::Verdict) {
+/// A question about a step on the screen has been looked at: answers it if it's an ordinary
+/// one, or puts it up.
+fn reviewed(id: u64, run: u64, request: String, event: Value, input: Value, verdict: apps::Verdict) {
     let mut chats = CHATS.chats.lock().unwrap();
     let Some(chat) = chats.get_mut(&id).filter(|c| c.proc.as_ref().is_some_and(|p| p.run == run)) else {
         return;
@@ -866,16 +859,12 @@ fn reviewed(id: u64, run: u64, request: String, mut event: Value, input: Value, 
     if !chat.checking.remove(&request) {
         return;
     }
-    if verdict == apps::Verdict::Covered || chat.mode == "bypassPermissions" {
-        tracing::info!("chats: chat {id}: {} goes ahead: harmless, or covered by an earlier yes", event["name"].as_str().unwrap_or("a step"));
+    tracing::info!("chats: chat {id}: {}: {verdict:?}", event["name"].as_str().unwrap_or("a step"));
+    if verdict == apps::Verdict::Fine || chat.mode == "bypassPermissions" {
         if let Some(p) = &mut chat.proc {
             p.answer(&request, &input, true, None, None);
         }
         return;
-    }
-    if let apps::Verdict::Apps(apps) = verdict {
-        event["title"] = json!(apps::title(&apps));
-        chat.offers.insert(request.clone(), apps.into_iter().map(|a| a.0).collect());
     }
     put_up(chat, request, event, input);
     drop(chats);
@@ -909,7 +898,6 @@ fn on_exit(id: u64, run: u64, code: Option<i32>, stderr: &str) {
     chat.proc = None;
     chat.asks.clear();
     chat.checking.clear();
-    chat.offers.clear();
     let was_working = std::mem::replace(&mut chat.working, false);
     let detail = plain(stderr);
     let (detail, program) = (detail.trim(), chat.agent.program());
