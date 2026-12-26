@@ -12,7 +12,7 @@ pub mod assemble;
 mod audio;
 #[cfg(target_os = "macos")]
 pub mod capture;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod decode;
 #[cfg(any(target_os = "macos", windows))]
 pub mod gamepad;
@@ -35,6 +35,10 @@ pub mod sys {
     pub use super::keys::swapped;
     pub use super::mac::{Cursors, clipboard, clipboard_count};
 }
+#[cfg(target_os = "ios")]
+pub mod sys {
+    pub use super::decode::Picture;
+}
 #[cfg(windows)]
 pub mod sys {
     pub use super::gamepad::Pads;
@@ -45,9 +49,10 @@ pub mod passkey;
 pub mod unlock;
 pub mod prefs;
 pub mod saved;
+#[cfg_attr(target_os = "ios", path = "../../../glass-ios/src/rtc_off.rs")]
 mod rtc;
 mod sharp;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod tunnel;
 #[cfg(any(target_os = "macos", windows))]
 pub mod selftest;
@@ -162,7 +167,7 @@ pub struct Lossless {
 pub struct Viewer {
     status: Mutex<Status>,
     pub live: Mutex<Live>,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     pictures: Mutex<[Option<sys::Picture>; MAX_STREAMS]>,
     streams: Mutex<Vec<Stream>>,
     /// Every display the host has (from welcome and layout), as the host describes them.
@@ -207,7 +212,7 @@ pub struct Viewer {
     #[cfg(target_os = "android")]
     pub screen: crate::decode::Screen,
     /// Open TCP tunnels (`glass tunnel`), by id.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     tunnels: Mutex<std::collections::HashMap<u64, tunnel::Inbox>>,
 }
 
@@ -216,7 +221,7 @@ impl Viewer {
         Self {
             status: Mutex::new(Status::Connecting("Connecting…".into())),
             live: Mutex::new(Live::default()),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "ios", windows))]
             pictures: Mutex::new(Default::default()),
             streams: Mutex::new(Vec::new()),
             displays: Mutex::new(Vec::new()),
@@ -246,7 +251,7 @@ impl Viewer {
             last_tick: Mutex::new(None),
             #[cfg(target_os = "android")]
             screen: Default::default(),
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             tunnels: Mutex::new(Default::default()),
         }
     }
@@ -286,7 +291,7 @@ impl Viewer {
         self.dirty.store(false, Ordering::Release);
     }
 
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     fn show(&self, stream: usize, picture: sys::Picture) {
         if let Some(slot) = self.pictures.lock().unwrap().get_mut(stream) {
             *slot = Some(picture);
@@ -316,7 +321,7 @@ impl Viewer {
     }
 
     /// The newest picture of a stream.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     pub fn picture(&self, stream: usize) -> Option<sys::Picture> {
         self.pictures.lock().unwrap().get(stream).cloned().flatten()
     }
@@ -471,7 +476,7 @@ impl Session {
 
 /// `glass viewer-probe`: connects like the app's viewer, without a window, and reports what
 /// arrived: the native pipeline end to end (QUIC, reassembly, hardware decode, input).
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn probe(target: &str, token: Option<String>, secs: u64, send_input: bool, save: Option<std::path::PathBuf>, sharp: bool, click: Option<(f32, f32)>, typed: Option<String>, controls: Vec<String>) -> anyhow::Result<()> {
     let session = Session::start(&tokio::runtime::Handle::current(), {
         let mut t = Target::from_url(target).unwrap_or(Target { name: target.into(), dns: target.into(), is_self: false, token: None, link: None, remote: None, typed: None, at: None });

@@ -451,10 +451,11 @@ impl Target {
 
 pub fn codecs() -> Vec<&'static str> {
     let mut codecs = vec!["h264", "opus", "fec"];
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     if super::decode::hevc_supported() {
         codecs.push("hevc");
         // Sharp text in 4:2:2, where this Mac can decode it.
+        #[cfg(target_os = "macos")]
         if super::decode::rext_supported() {
             codecs.push("hevc-rext");
         }
@@ -469,8 +470,9 @@ pub fn codecs() -> Vec<&'static str> {
     codecs
 }
 
-/// Certificate authorities, built in: Android keeps its own where only Java looks.
-#[cfg(target_os = "android")]
+/// Certificate authorities, built in: Android keeps its own where only Java looks, and an
+/// iPhone doesn't hand its own out.
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn web_roots() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
@@ -487,10 +489,12 @@ const UA: &str = if cfg!(windows) {
     "Glass app (Windows)"
 } else if cfg!(target_os = "android") {
     "Glass app (Android)"
+} else if cfg!(target_os = "ios") {
+    "Glass app (iOS)"
 } else {
     "Glass app (macOS)"
 };
-const THIS_DEVICE: &str = if cfg!(target_os = "android") { "this device" } else { "this computer" };
+const THIS_DEVICE: &str = if cfg!(any(target_os = "android", target_os = "ios")) { "this device" } else { "this computer" };
 
 /// The control stream's messages, read on their own task (a read cut off halfway would lose
 /// its place in the stream).
@@ -539,9 +543,9 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             let builder = ClientConfig::builder().with_bind_default();
             let config = match cfg.cert_hash {
                 Some(hash) => builder.with_server_certificate_hashes([Sha256Digest::new(hash)]),
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 None => builder.with_native_certs(),
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "ios"))]
                 None => builder.with_custom_tls(web_roots()),
             }
             .keep_alive_interval(Some(Duration::from_secs(2)))
@@ -620,11 +624,11 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             msg = control.recv() => {
                 let Some(msg) = msg else { return Ok(End::Closed("control stream ended".into())) };
                 match msg["t"].as_str().unwrap_or_default() {
-                    #[cfg(not(target_os = "android"))]
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     "tunnel" => viewer.tunnel_msg(&msg),
                     "welcome" | "layout" => {
                         if msg["t"] == "welcome" {
-                            #[cfg(not(target_os = "android"))]
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
                             viewer.tunnels_lost();
                             // A token typed for this computer got in: remembered, as a browser does.
                             if let Some(t) = target.token.as_ref().filter(|_| !target.is_self) {
@@ -1168,7 +1172,7 @@ impl ClockSync {
 }
 
 struct Decoding {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     decoder: super::decode::Decoder,
     #[cfg(windows)]
     decoder: WinDecoder,
@@ -1177,7 +1181,7 @@ struct Decoding {
 }
 
 /// Decodes one frame into the viewer's picture; false if it couldn't be.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn decode(slot: &mut Option<Decoding>, stream: usize, f: &super::assemble::Frame, conn: &Conn, viewer: &Arc<Viewer>, sync: &ClockSync, clock: Instant) -> bool {
     use super::decode::Decoder;
     if f.keyframe && !slot.as_ref().is_some_and(|d| d.decoder.fits(&f.data, f.hevc)) {
@@ -1308,7 +1312,7 @@ fn decode(_: &mut Option<Decoding>, stream: usize, f: &super::assemble::Frame, c
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android", windows)))]
 fn decode(_: &mut Option<Decoding>, _: usize, _: &super::assemble::Frame, _: &Conn, _: &Arc<Viewer>, _: &ClockSync, _: Instant) -> bool {
     false
 }
@@ -1605,12 +1609,12 @@ fn screen_hz() -> Option<f64> {
     (ok.as_bool() && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency as f64)
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn screen_hz() -> Option<f64> {
     crate::device::screen_hz()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios", windows)))]
 fn screen_hz() -> Option<f64> {
     None
 }
