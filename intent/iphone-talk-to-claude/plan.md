@@ -32,9 +32,9 @@ Nothing on the Mac should need to change: Glass's Claude chat already travels ov
 
 ## Choices
 
-- Claude asks first by default, with a switch to Auto on the opening screen.
+- Claude asks first by default, with a switch to Auto on the opening screen. What "asks first" covers has since become narrower: [ask only before what can't be undone](../ask-only-when-it-matters/intent.md).
 - Unclear means "not yet": Glass only knows yes and no, so the app sends no with a note asking Claude to explain and ask again.
-- Answers and reasons are saved on the phone only, for evals later.
+- Answers and reasons are saved on the phone, for evals later. The Mac can keep its own copy, off unless turned on.
 - Yes always needs a tap. A misheard word can't approve anything.
 
 ## Order of work

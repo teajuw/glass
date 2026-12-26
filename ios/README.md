@@ -43,7 +43,8 @@ TEST_RUNNER_GLASS='127.0.0.1:21777/#t=<token>' xcodebuild test -project ios/MacS
 ```
 
 Launch with `-stats YES` to see the delay and frames a second. Answers to Claude's questions
-are kept in the app's private folder on the phone, in `answers.jsonl`.
+are kept in the app's private folder on the phone, in `answers.jsonl`. The Mac can keep its own
+(`crates/glass-host/src/chats/answers.rs`), off unless turned on.
 
 An address can carry a token (`mac:8080/#t=…`). The viewer remembers the token in the app's
 private folder; the app keeps only the address.

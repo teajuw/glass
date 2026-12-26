@@ -24,6 +24,10 @@ Write a test that shows the bug, see it fail for the right reason, and commit it
 ## 5. Keep Glass updates easy to merge
 Put our code in its own files, with only small hooks into Glass's files. Don't reformat, rename or tidy Glass code we don't need to change.
 
+Ours alone: `ios/`, `crates/glass-ios/`, `intent/`, `.claude/`, and `apps.rs`, `judge.rs` and `answers.rs` in `crates/glass-host/src/chats/`. Everything else is Glass's. To see each hook we have in it, and so where an update can clash:
+
+`git diff --diff-filter=M --stat <Glass's version> HEAD`
+
 ## 6. Only Trevor merges
 Work arrives as a draft pull request. A fresh Claude session, not the one that wrote the code, reviews it for bugs, security, and a match with the intent and plan. Never push to `main`.
 
