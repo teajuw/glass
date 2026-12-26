@@ -84,7 +84,7 @@ struct Conversation {
     private var halted = false
 
     /// Added to each message, for quick back and forth.
-    static let brief = "[Sent from Glass’s iPhone app. Reply in one or two short, plain sentences, without headings or lists, unless asked for more. Skip narrating routine steps. Always say if something failed, or needs a decision.]"
+    static let brief = "[Sent from Glass’s iPhone app. It may be spoken, so a word that makes no sense was probably misheard: go by what was likely meant, or ask. Reply in one or two short, plain sentences, without headings or lists, unless asked for more. Skip narrating routine steps. Always say if something failed, or needs a decision.]"
     static let unsure = "I’m not sure about this one, so don’t do it yet. Tell me in one short sentence what it does and why, then ask again."
 
     init(place: Place? = nil) { self.place = place }

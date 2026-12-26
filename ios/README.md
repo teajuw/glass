@@ -57,6 +57,7 @@ private folder; the app keeps only the address.
 | `MacScreen/Claude.swift` | What's being typed, said and answered |
 | `MacScreen/Controls.swift` | The button, the bar, approvals, the edge glow |
 | `MacScreen/SpeechInput.swift` | Speech to text, on the phone |
+| `MacScreen/Listening.swift` | Telling when someone is done talking |
 | `MacScreen/ScreenSession.swift` | A connection, on a thread of its own |
 | `MacScreen/ScreenView.swift` | Putting pictures on the screen |
 | `../crates/glass-ios/include/glass.h` ↔ `src/c_api.rs` | The border between Swift and Rust |

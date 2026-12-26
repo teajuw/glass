@@ -21,7 +21,7 @@ Nothing on the Mac should need to change: Glass's Claude chat already travels ov
 **Both ways**
 
 - The screen edge glows for listening, working or needing you. A marker and line show where Claude last pointed.
-- Tap the mic to talk. It sends on a second tap or a pause. Speech is turned into text on the phone.
+- Tap the mic to talk. It sends on a second tap, or once it's quiet: 2.5 seconds, or 6 when the sentence sounds unfinished. Speech is turned into text on the phone.
 - Stop ends Claude's turn and blocks its mouse and keyboard until the next message.
 
 ## Different from the mockup

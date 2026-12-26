@@ -1,4 +1,4 @@
-// Tests of the conversation (MacScreen/Conversation.swift), without a phone: `ios/tests/run.sh`.
+// Tests of the conversation (MacScreen/Conversation.swift) and of when it's done listening (Listening.swift), without a phone: `ios/tests/run.sh`.
 import Foundation
 
 var failed = 0
@@ -194,6 +194,42 @@ test("the last two points make the route") {
     expect(c.points.map(\.x) == [0.2, 0.3])
     _ = c.hear(json(#"{"t":"agentAction","kind":"type","detail":"","display":null,"x":null,"y":null}"#))
     expect(c.points.count == 2)
+}
+/// A tenth of a second of sound at a time, as loud as given.
+func hear(_ ear: inout Ear, _ loudness: Double, _ seconds: Double) {
+    for _ in 0..<Int((seconds * 10).rounded()) { ear.hear(loudness, for: 0.1) }
+}
+test("words that come late don't end it while someone's still talking") {
+    var ear = Ear()
+    hear(&ear, -60, 0.5)
+    hear(&ear, -25, 4)
+    expect(ear.quiet == 0)
+    expect(!Listening.over("Open TextEdit and write a haiku", quiet: ear.quiet, still: 3))
+}
+test("quiet after a whole sentence ends it, a breath doesn't") {
+    var ear = Ear()
+    hear(&ear, -25, 1)
+    hear(&ear, -60, 1.5)
+    expect(!Listening.over("Open TextEdit.", quiet: ear.quiet, still: 1.5))
+    hear(&ear, -60, 1.2)
+    expect(Listening.over("Open TextEdit.", quiet: ear.quiet, still: 2.7))
+}
+test("a sentence that's not finished gets longer") {
+    expect(!Listening.over("Write a haiku about", quiet: 4, still: 4))
+    expect(!Listening.over("Write a haiku about.", quiet: 4, still: 4))
+    expect(Listening.over("Write a haiku about", quiet: 6, still: 6))
+    expect(Listening.over("Write a haiku about the ocean", quiet: 2.6, still: 2))
+}
+test("a steady noise becomes quiet, and a voice above it is still heard") {
+    var ear = Ear()
+    hear(&ear, -35, 20)
+    expect(ear.quiet > 5, "\(ear.quiet)")
+    hear(&ear, -15, 0.3)
+    expect(ear.quiet == 0)
+}
+test("nobody talking ends it, and so does a room that's never quiet") {
+    expect(!Listening.over("", quiet: 7, still: 7) && Listening.over("", quiet: 8, still: 8))
+    expect(Listening.over("Open TextEdit", quiet: 0, still: 10))
 }
 print(failed == 0 ? "All passed." : "\(failed) failed.")
 exit(failed == 0 ? 0 : 1)

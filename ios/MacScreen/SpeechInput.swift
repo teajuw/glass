@@ -3,13 +3,8 @@ import Observation
 import Speech
 
 /// Turns what's said into text, on this phone (Apple's SpeechAnalyzer). It ends on
-/// `finish()`, or by itself after a pause.
+/// `finish()`, or by itself once it's quiet (`Listening`).
 @MainActor @Observable final class SpeechInput {
-    /// Quiet this long after some words: done talking.
-    private static let pause = Duration.seconds(1.8)
-    /// Not a word for this long: nobody's talking.
-    private static let silence = Duration.seconds(8)
-
     /// From the tap until the words are handed over.
     private(set) var active = false
     /// The microphone is on.
@@ -50,7 +45,11 @@ import Speech
             return
         }
         hearing = false
-        microphone.stop()
+        // The end of the last word is still on its way in.
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            microphone.stop()
+        }
     }
 
     func cancel() {
@@ -65,23 +64,25 @@ import Speech
         guard await AVAudioApplication.requestRecordPermission() else {
             throw SpeechProblem("Allow the microphone for this app in Settings to talk to Claude.")
         }
+        guard turn == mine else { return }
+        // Listening from the start: getting the recognizer ready can take a moment.
+        let microphone = Microphone()
+        let sound = try microphone.start()
+        self.microphone = microphone
+        hearing = true
+        listenForQuiet(microphone)
+
         let engine = try await Recognizer.make()
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [engine.module]) {
             try await request.downloadAndInstall()
         }
         let analyzer = SpeechAnalyzer(modules: [engine.module])
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [engine.module]) else {
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [engine.module], considering: microphone.format) else {
             throw SpeechProblem("This iPhone can’t turn speech into text.")
         }
         try await analyzer.prepareToAnalyze(in: format)
         guard turn == mine else { return }
-
-        let microphone = Microphone()
-        let sound = try microphone.start(as: format)
-        self.microphone = microphone
-        hearing = true
-        wait(Self.silence)
-        try await analyzer.start(inputSequence: sound)
+        try await analyzer.start(inputSequence: try Microphone.convert(sound, from: microphone.format, to: format))
         // Once the sound ends, so do the results.
         let ending = Task { try await microphone.ended(); try await analyzer.finalizeAndFinishThroughEndOfInput() }
         defer { ending.cancel() }
@@ -92,7 +93,6 @@ import Speech
                 guard turn == mine else { break }
                 if final { settled += words }
                 text = final ? settled : settled + words
-                if hearing, !text.isEmpty { wait(Self.pause) }
             }
         } catch {
             microphone.stop()
@@ -107,11 +107,20 @@ import Speech
         onEnd(said)
     }
 
-    private func wait(_ time: Duration) {
+    /// Ends it once nobody's talking any more.
+    private func listenForQuiet(_ microphone: Microphone) {
         quiet?.cancel()
         quiet = Task { [weak self] in
-            try? await Task.sleep(for: time)
-            if !Task.isCancelled { self?.finish() }
+            var (words, since) = ("", ContinuousClock.now)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, self.hearing, !Task.isCancelled else { return }
+                if self.text != words { (words, since) = (self.text, .now) }
+                if Listening.over(words, quiet: microphone.quiet, still: (ContinuousClock.now - since) / .seconds(1)) {
+                    self.finish()
+                    return
+                }
+            }
         }
     }
 }
@@ -127,8 +136,13 @@ private enum Recognizer {
     case dictation(DictationTranscriber)
 
     static func make() async throws -> Recognizer {
-        if SpeechTranscriber.isAvailable, let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) {
-            return .new(SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: []))
+        if SpeechTranscriber.isAvailable {
+            // The phone's region can be one the model doesn't know, where its languages are known.
+            for wanted in [Locale.current] + Locale.preferredLanguages.map(Locale.init(identifier:)) {
+                if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) {
+                    return .new(SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: []))
+                }
+            }
         }
         guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: .current) else {
             throw SpeechProblem("This iPhone can’t turn speech into text in your language.")
@@ -162,29 +176,37 @@ private enum Recognizer {
     }
 }
 
-/// The microphone's sound, in the format the recognizer takes. Its callback runs on an audio
-/// thread, so none of this belongs to the main one.
+/// The microphone's sound. Its callback runs on an audio thread, so none of this belongs to
+/// the main one.
 private final class Microphone: @unchecked Sendable {
     private let engine = AVAudioEngine()
     private let lock = NSLock()
-    private var out: AsyncStream<AnalyzerInput>.Continuation?
+    private var out: AsyncStream<AVAudioPCMBuffer>.Continuation?
+    private var ear = Ear()
     private let (over, overOut) = AsyncStream.makeStream(of: Void.self)
+    private(set) var format = AVAudioFormat()
 
-    func start(as format: AVAudioFormat) throws -> AsyncStream<AnalyzerInput> {
+    /// Seconds since the last sound of talking.
+    var quiet: Double { lock.withLock { ear.quiet } }
+
+    /// What it hears, kept until it's read.
+    func start() throws -> AsyncStream<AVAudioPCMBuffer> {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+        // Not `.measurement`: that leaves the voice as faint as it comes in.
+        try session.setCategory(.record, mode: .default, options: .duckOthers)
         try session.setActive(true, options: .notifyOthersOnDeactivation)
         let input = engine.inputNode
         let natural = input.outputFormat(forBus: 0)
-        guard natural.sampleRate > 0, let converter = AVAudioConverter(from: natural, to: format) else {
-            throw SpeechProblem("The microphone isn’t available right now.")
-        }
-        // Nothing made up at the start of each piece.
-        converter.primeMethod = .none
-        let (stream, out) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        guard natural.sampleRate > 0 else { throw SpeechProblem("The microphone isn’t available right now.") }
+        format = natural
+        let (stream, out) = AsyncStream.makeStream(of: AVAudioPCMBuffer.self)
         self.out = out
-        input.installTap(onBus: 0, bufferSize: 4096, format: natural) { buffer, _ in
-            if let piece = Self.convert(buffer, converter, format) { out.yield(AnalyzerInput(buffer: piece)) }
+        input.installTap(onBus: 0, bufferSize: 4096, format: natural) { [weak self] buffer, _ in
+            if let self {
+                let loudness = Self.loudness(buffer)
+                self.lock.withLock { self.ear.hear(loudness, for: Double(buffer.frameLength) / natural.sampleRate) }
+            }
+            out.yield(buffer)
         }
         engine.prepare()
         do {
@@ -213,6 +235,32 @@ private final class Microphone: @unchecked Sendable {
     func ended() async throws {
         for await _ in over {}
         try Task.checkCancellation()
+    }
+
+    /// In decibels: 0 is the loudest there is.
+    private static func loudness(_ buffer: AVAudioPCMBuffer) -> Double {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return -100 }
+        var sum: Float = 0
+        for i in 0..<Int(buffer.frameLength) { sum += samples[i * buffer.stride] * samples[i * buffer.stride] }
+        return 10 * log10(max(Double(sum) / Double(buffer.frameLength), 1e-10))
+    }
+
+    /// The same sound, in the format the recognizer takes.
+    static func convert(_ sound: AsyncStream<AVAudioPCMBuffer>, from natural: AVAudioFormat, to format: AVAudioFormat) throws -> AsyncStream<AnalyzerInput> {
+        guard let converter = AVAudioConverter(from: natural, to: format) else {
+            throw SpeechProblem("The microphone isn’t available right now.")
+        }
+        // Nothing made up at the start of each piece.
+        converter.primeMethod = .none
+        let (stream, out) = AsyncStream.makeStream(of: AnalyzerInput.self)
+        let task = Task.detached {
+            for await buffer in sound {
+                if let piece = convert(buffer, converter, format) { out.yield(AnalyzerInput(buffer: piece)) }
+            }
+            out.finish()
+        }
+        out.onTermination = { _ in task.cancel() }
+        return stream
     }
 
     private static func convert(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter, _ format: AVAudioFormat) -> AVAudioPCMBuffer? {
