@@ -141,7 +141,8 @@ struct Conversation {
         case .chat(let request):
             guard let place else { return [] }
             var out: Message = ["t": "chats", "op": "answer", "id": place.id, "request": request, "allow": yes]
-            if verdict == .unclear { out["note"] = Self.unsure }
+            // To Glass both are a no; this tells them apart in what it keeps.
+            if verdict == .unclear { (out["note"], out["unclear"]) = (Self.unsure, true) }
             if yes, !ask.answers.isEmpty { out["answers"] = ask.answers }
             return [out]
         }

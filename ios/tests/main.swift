@@ -98,12 +98,12 @@ test("yes allows it, once") {
 test("no turns it down, without a note") {
     var c = asking()
     let out = c.answer(.no)
-    expect(out[0]["allow"] as? Bool == false && out[0]["note"] == nil)
+    expect(out[0]["allow"] as? Bool == false && out[0]["note"] == nil && out[0]["unclear"] == nil)
 }
 test("unclear turns it down too, and asks to explain") {
     var c = asking()
     let out = c.answer(.unclear)
-    expect(out[0]["allow"] as? Bool == false && out[0]["note"] as? String == Conversation.unsure)
+    expect(out[0]["allow"] as? Bool == false && out[0]["note"] as? String == Conversation.unsure && out[0]["unclear"] as? Bool == true)
 }
 test("answered elsewhere, a question goes away") {
     var c = asking()
