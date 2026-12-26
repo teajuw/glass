@@ -27,7 +27,7 @@ CVPixelBufferRef _Nullable glass_picture(GlassSession *_Nonnull s) CF_RETURNS_RE
 void glass_viewport(GlassSession *_Nonnull s, uint32_t width, uint32_t height);
 
 /// How it's going, as JSON, to `glass_free`: state (connecting, live, refused), msg, width,
-/// height, codec, display (the one shown), fps, ms (captured there to decoded here), rtt, decoded, dropped.
+/// height, codec, display (the one shown), displays (all of them), fps, ms (captured there to decoded here), rtt, decoded, dropped.
 char *_Nonnull glass_status(GlassSession *_Nonnull s);
 
 /// What the computer said since last asked, as a JSON array to `glass_free`, or null for
@@ -35,8 +35,8 @@ char *_Nonnull glass_status(GlassSession *_Nonnull s);
 /// `agentAsk`, `agentAnswered` and `error`, as `ServerMsg` in glass-host's control.rs.
 char *_Nullable glass_messages(GlassSession *_Nonnull s);
 
-/// Says something to the computer: `chats`, `agent` or `agentAnswer`, as `ClientMsg` in
-/// control.rs. False for anything else. Lost if the connection is down.
+/// Says something to the computer: `chats`, `agent`, `agentAnswer` or `selectDisplay`, as
+/// `ClientMsg` in control.rs. False for anything else. Lost if the connection is down.
 bool glass_send(GlassSession *_Nonnull s, const char *_Nonnull message);
 
 void glass_free(char *_Nullable s);

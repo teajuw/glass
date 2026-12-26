@@ -64,7 +64,7 @@ final class PictureView: UIView {
         for mark in [route, marker] { mark.add(fade, forKey: "fade") }
     }
 
-    private func hideMarker() {
+    func hideMarker() {
         for mark in [route, marker] { mark.removeAnimation(forKey: "fade") }
     }
 

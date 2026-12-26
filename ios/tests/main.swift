@@ -231,5 +231,12 @@ test("nobody talking ends it, and so does a room that's never quiet") {
     expect(!Listening.over("", quiet: 7, still: 7) && Listening.over("", quiet: 8, still: 8))
     expect(Listening.over("Open TextEdit", quiet: 0, still: 10))
 }
+test("displays are named from left to right, the built-in one by what it is") {
+    func names(_ all: [Display]) -> [String] { Display.named(all).map { "\($0.id) \($0.name)" } }
+    let (own, left, right) = (Display(id: 1, builtin: true), Display(id: 5, x: -1920), Display(id: 9, x: 1440))
+    expect(names([own, left]) == ["5 External", "1 Built-in"])
+    expect(names([right, own, left]) == ["5 External 1", "1 Built-in", "9 External 2"])
+    expect(names([right, left]) == ["5 Display 1", "9 Display 2"])
+}
 print(failed == 0 ? "All passed." : "\(failed) failed.")
 exit(failed == 0 ? 0 : 1)

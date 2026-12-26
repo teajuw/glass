@@ -26,7 +26,7 @@ struct ContentView: View {
         }
         .onChange(of: viewer.status.state) { _, state in
             // Kept once it works. A token or a link's code isn't: the viewer remembers those.
-            if state == "live", let address = viewer.address { saved = String(address.prefix { $0 != "#" }) }
+            if state == "live", let address = viewer.address { saved = Viewer.place(address) }
         }
         .onChange(of: phase) { _, phase in
             // An app in the background is paused and its connection dies: a new one on the way
@@ -65,16 +65,31 @@ struct ContentView: View {
         .overlay(alignment: .topTrailing) {
             // Sideways there's only the one button.
             if !sideways {
-                Button { viewer.close() } label: {
-                    Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(.white)
-                        .frame(width: 30, height: 30).background(.black.opacity(0.5), in: .circle)
-                        .frame(width: 44, height: 44).contentShape(.rect)
+                HStack(spacing: 0) {
+                    if status.state == "live", status.displays.count > 1 { displays }
+                    Button { viewer.close() } label: { corner("xmark") }
+                        .buttonStyle(.plain).accessibilityLabel("Close")
                 }
-                .buttonStyle(.plain).accessibilityLabel("Close")
             }
         }
         .persistentSystemOverlays(.hidden)
         .statusBarHidden()
+    }
+
+    /// Which of the computer's displays to look at.
+    private var displays: some View {
+        Menu {
+            Picker("Display", selection: Binding { viewer.status.display } set: { if let id = $0 { viewer.show(display: id) } }) {
+                ForEach(Display.named(viewer.status.displays), id: \.id) { Text($0.name).tag(Optional($0.id)) }
+            }
+        } label: { corner("display") }
+            .buttonStyle(.plain).accessibilityLabel("Display").accessibilityIdentifier("displays")
+    }
+
+    private func corner(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.footnote.weight(.bold)).foregroundStyle(.white)
+            .frame(width: 30, height: 30).background(.black.opacity(0.5), in: .circle)
+            .frame(width: 44, height: 44).contentShape(.rect)
     }
 
     private var numbers: some View {
@@ -164,11 +179,28 @@ struct AddressView: View {
             self?.size = size
             self?.session?.show(at: size)
         }
-        claude.send = { [weak self] message in
-            guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
-            self?.session?.send(String(decoding: data, as: UTF8.self))
-        }
+        claude.send = { [weak self] in self?.send($0) }
     }
+
+    private func send(_ message: Message) {
+        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+        session?.send(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Kept for this computer, which goes back to its main display when nobody's looking.
+    func show(display: UInt32) {
+        guard let address else { return }
+        chosen[Self.place(address)] = Int(display)
+        send(["t": "selectDisplay", "id": display])
+    }
+
+    private var chosen: [String: Int] {
+        get { UserDefaults.standard.dictionary(forKey: "displays") as? [String: Int] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: "displays") }
+    }
+
+    /// An address without the token or a link's code in it.
+    static func place(_ address: String) -> String { String(address.prefix { $0 != "#" }) }
 
     func open(_ address: String) {
         self.address = address
@@ -206,8 +238,14 @@ struct AddressView: View {
         let new = ScreenSession(address: address, onPicture: { sink.show($0) }, onStatus: { [weak self] status in
             // Word from a session that was replaced doesn't count.
             guard let self, self.turn == mine else { return }
-            if status.state != "live", self.status.state == "live" { claude.pause() }
+            let was = self.status
+            if status.state != "live", was.state == "live" { claude.pause() }
             self.status = status
+            if status.state == "live", was.state != "live", let id = chosen[Self.place(address)].map({ UInt32(truncatingIfNeeded: $0) }),
+               id != status.display, status.displays.contains(where: { $0.id == id }) {
+                send(["t": "selectDisplay", "id": id])
+            }
+            if status.display != was.display { view.hideMarker() }
             // Watching isn't touching: without this the phone would lock itself.
             UIApplication.shared.isIdleTimerDisabled = status.state == "live" && self.session != nil
             view.pictureSize = CGSize(width: status.width, height: status.height)

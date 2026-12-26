@@ -73,6 +73,26 @@ final class TalkTests: XCTestCase {
         expectReply("Okay")
     }
 
+    /// The fake computer has two displays.
+    @MainActor func testSwitchesDisplayAndRemembersIt() {
+        let displays = app.buttons["displays"]
+        XCTAssertTrue(displays.waitForExistence(timeout: 20))
+        displays.tap()
+        shoot("upright-displays")
+        app.buttons["Display 2"].tap()
+        sleep(2)
+        shoot("upright-display-2")
+        // Another connection: still the one that was picked.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(displays.waitForExistence(timeout: 20))
+        sleep(2)
+        displays.tap()
+        XCTAssertTrue(app.buttons["Display 2"].isSelected)
+        shoot("upright-display-2-again")
+        app.buttons["Display 1"].tap()
+    }
+
     /// A yes mustn't be asked for something that's partly out of sight without saying so.
     @MainActor func testLongCommandSaysThereIsMore() {
         say("hello")

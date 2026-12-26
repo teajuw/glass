@@ -10,6 +10,7 @@ struct Status: Decodable, Equatable {
     var codec = ""
     /// Which of the computer's displays this is.
     var display: UInt32?
+    var displays: [Display] = []
     var fps = 0.0
     var ms = 0.0
     var rtt = 0.0

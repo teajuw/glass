@@ -16,8 +16,8 @@ use crate::device;
 use crate::viewer::sys::Picture;
 use crate::viewer::{Session, Status, Target};
 
-/// What the app may say to the computer: to Claude, and what steers it.
-const SAYS: &[&str] = &["chats", "agent", "agentAnswer"];
+/// What the app may say to the computer: to Claude, what steers it, and which display to show.
+const SAYS: &[&str] = &["chats", "agent", "agentAnswer", "selectDisplay"];
 /// What the app hears of what the computer says. `welcome` starts every connection.
 const HEARS: &[&str] = &["welcome", "chats", "agentStatus", "agentAction", "agentAsk", "agentAnswered", "error"];
 
@@ -141,6 +141,7 @@ pub unsafe extern "C" fn glass_status(s: *mut GlassSession) -> *mut c_char {
             "height": live.height,
             "codec": live.codec,
             "display": viewer.streams().first().map(|s| s.display),
+            "displays": viewer.displays(),
             "fps": live.fps,
             "ms": live.latency_ms,
             "rtt": live.rtt_ms,

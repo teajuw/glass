@@ -4,5 +4,5 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-swiftc -swift-version 5 -o "$out/tests" MacScreen/Conversation.swift MacScreen/Listening.swift tests/main.swift
+swiftc -swift-version 5 -o "$out/tests" MacScreen/Conversation.swift MacScreen/Listening.swift MacScreen/Display.swift tests/main.swift
 "$out/tests"
