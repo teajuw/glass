@@ -82,7 +82,7 @@ pub(super) fn chat_args(model: Option<&str>, mode: &str, resume: Option<&str>, g
     }
     if let Some(exe) = glass {
         // Its tools are what a chat is for: there from the start, not looked up first (a turn).
-        let config = json!({"mcpServers": {GLASS_SERVER: {"type": "stdio", "command": exe, "args": ["mcp"], "alwaysLoad": true}}});
+        let config = json!({"mcpServers": {GLASS_SERVER: {"type": "stdio", "command": exe, "args": ["mcp", "--by", "chat"], "alwaysLoad": true}}});
         a.extend(["--mcp-config".into(), config.to_string()]);
     }
     a

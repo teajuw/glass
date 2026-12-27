@@ -36,8 +36,10 @@ struct Seen {
 }
 
 /// A step's question, looked at.
-pub(super) struct Review {
+pub(crate) struct Review {
     pub ask: bool,
+    /// Each step in words, up to the one that settled it.
+    pub steps: Vec<String>,
     /// What it was about, in words, with the screen if a model judged it.
     pub about: String,
     /// Who decided ([`super::answers::Question::by`]).
@@ -413,18 +415,66 @@ struct Here {
     point: Option<(f64, f64)>,
 }
 
+/// The screen a test brings (the JSON file `GLASS_TEST_SCREEN` names), read each time so that
+/// it can change: `front` (a [`Focus`]), `there` (a [`Target`]), `place`, `text`, and what the
+/// `judge` says.
+pub(super) fn pretend() -> Value {
+    let file = std::env::var_os("GLASS_TEST_SCREEN").and_then(|p| std::fs::read(p).ok());
+    file.and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+fn pretend_target() -> Option<Target> {
+    let t = &pretend()["there"];
+    let chain = t["chain"].as_array()?.iter().map(|e| (e[0].as_str().unwrap_or("").to_owned(), e[1].as_str().map(str::to_owned))).collect();
+    Some(Target { bundle: t["bundle"].as_str()?.to_owned(), editable: t["editable"] == true, chain })
+}
+
+/// Reads what a step would act on. `None`: it took too long.
+async fn seen(tool: &str, input: &Value) -> Option<Seen> {
+    let single = with_tool(tool, input);
+    let first = if tool == "batch" { input["steps"].as_array().into_iter().flatten().find(|s| s["x"].is_number()) } else { Some(&single) };
+    let point = match first.map(|s| (s["x"].as_f64(), s["y"].as_f64(), s["display"].as_u64())) {
+        Some((Some(x), Some(y), display)) => crate::computer::global(display.map(|d| d as u32), x, y).await,
+        _ => None,
+    };
+    let (tool, input) = (tool.to_owned(), input.clone());
+    let looked = tokio::task::spawn_blocking(move || look(&tool, &input, &Here { point }));
+    tokio::time::timeout(Duration::from_secs(2), looked).await.ok()?.ok()
+}
+
+/// A step in words, as things are now, to compare with what the person said yes to.
+pub(crate) async fn look_again(tool: &str, input: &Value) -> Vec<String> {
+    seen(tool, input).await.map(|s| s.steps).unwrap_or_default()
+}
+
+/// The app and window in front, in words.
+pub(crate) async fn place() -> Option<String> {
+    if crate::testmode::enabled() {
+        return pretend()["place"].as_str().map(str::to_owned);
+    }
+    tokio::time::timeout(Duration::from_secs(2), tokio::task::spawn_blocking(crate::elements::place)).await.ok()?.ok()?
+}
+
 impl Computer for Here {
     fn focus(&self) -> Option<Focus> {
+        if crate::testmode::enabled() {
+            let f = &pretend()["front"];
+            let s = |k: &str| f[k].as_str().map(str::to_owned);
+            return Some(Focus { bundle: s("bundle")?, editable: f["editable"] == true, role: s("role"), name: s("name"), value: s("value") });
+        }
         crate::elements::front()
     }
     fn by_ref(&self, r: &str) -> Option<Target> {
-        crate::elements::target(r)
+        if crate::testmode::enabled() { pretend_target() } else { crate::elements::target(r) }
     }
     fn at_point(&self) -> Option<Target> {
         let (x, y) = self.point?;
-        crate::elements::target_at(x, y)
+        if crate::testmode::enabled() { pretend_target() } else { crate::elements::target_at(x, y) }
     }
     fn bundle(&self, app: Option<&str>) -> Option<String> {
+        if crate::testmode::enabled() {
+            return Some(app.map_or("com.apple.Safari".into(), |a| format!("com.apple.{a}")));
+        }
         crate::launch::bundle_for(app)
     }
 }
@@ -441,29 +491,26 @@ fn question(screen: Option<(String, String)>, asked: &str, steps: &[String]) -> 
 
 /// Reads the computer and decides, with a model's help where it's needed. Anything slow or
 /// unreadable is asked about.
-pub(super) async fn review(tool: &str, input: &Value, asked: &str) -> Review {
-    let single = with_tool(tool, input);
-    let first = if tool == "batch" { input["steps"].as_array().into_iter().flatten().find(|s| s["x"].is_number()) } else { Some(&single) };
-    let point = match first.map(|s| (s["x"].as_f64(), s["y"].as_f64(), s["display"].as_u64())) {
-        Some((Some(x), Some(y), display)) => crate::computer::global(display.map(|d| d as u32), x, y).await,
-        _ => None,
-    };
-    let (tool, input) = (tool.to_owned(), input.clone());
-    let looked = tokio::task::spawn_blocking(move || look(&tool, &input, &Here { point }));
-    let Ok(Ok(seen)) = tokio::time::timeout(Duration::from_secs(2), looked).await else {
-        return Review { ask: true, about: String::new(), by: "rules" };
+pub(crate) async fn review(tool: &str, input: &Value, asked: &str) -> Review {
+    let Some(seen) = seen(tool, input).await else {
+        return Review { ask: true, steps: Vec::new(), about: String::new(), by: "rules" };
     };
     if seen.verdict != Judge {
-        return Review { ask: seen.verdict == Ask, about: seen.steps.join("\n"), by: "rules" };
+        return Review { ask: seen.verdict == Ask, about: seen.steps.join("\n"), steps: seen.steps, by: "rules" };
     }
     let app = seen.app.clone();
-    let read = tokio::task::spawn_blocking(move || crate::elements::reading(app.as_deref(), Duration::from_millis(800)));
+    let read = tokio::task::spawn_blocking(move || {
+        if crate::testmode::enabled() {
+            return pretend()["text"].as_str().map(|t| ("Test".into(), t.to_owned()));
+        }
+        crate::elements::reading(app.as_deref(), Duration::from_millis(800))
+    });
     let screen = tokio::time::timeout(Duration::from_secs(2), read).await.ok().and_then(Result::ok).flatten();
     let blind = screen.is_none();
     let about = question(screen, asked, &seen.steps);
     // Without the screen there's nothing to judge by.
     let answer = if blind { None } else { super::judge::allows(&about).await };
-    Review { ask: answer != Some(true), about, by: if answer.is_some() { "judge" } else { "no judge" } }
+    Review { ask: answer != Some(true), steps: seen.steps, about, by: if answer.is_some() { "judge" } else { "no judge" } }
 }
 
 #[cfg(test)]

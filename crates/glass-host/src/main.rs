@@ -23,6 +23,7 @@ mod damage;
 mod files;
 mod flow;
 mod forward;
+mod gate;
 mod grants;
 // Only the Linux GPU encoders (va_encode) use it.
 #[cfg(target_os = "linux")]
@@ -250,6 +251,10 @@ enum Command {
         /// The token file to sign in with (default: this computer's).
         #[arg(long)]
         token_file: Option<PathBuf>,
+        /// Whose steps these are, when they needn't be looked at first: a person's own clicks
+        /// (`person`), or a chat in Glass, which looks at them itself (`chat`).
+        #[arg(long, hide = true, value_parser = ["person", "chat"])]
+        by: Option<String>,
     },
     /// Agents from anywhere (MCP over HTTP with OAuth, e.g. Vercel Connect or claude.ai):
     /// list the ones you approved, revoke them, install one for unattended use, or read
@@ -1155,7 +1160,7 @@ async fn async_main(args: Args) -> Result<()> {
             Ok(())
         }
         Some(Command::Feedback { message }) => send_feedback(&message.join(" ")),
-        Some(Command::Mcp { machine, url, token_file }) => mcp::run(url.clone(), machine.clone(), token_file.clone()),
+        Some(Command::Mcp { machine, url, token_file, by }) => mcp::run(url.clone(), machine.clone(), token_file.clone(), by.is_none()),
         Some(Command::Agents { action, id, json }) => grants::cli(action, id.as_deref(), *json),
         Some(Command::Update) => update::run_cli(),
         Some(Command::Link { list: true, json, .. }) => list_passes(*json),

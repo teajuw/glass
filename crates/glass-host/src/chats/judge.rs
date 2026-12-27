@@ -101,7 +101,7 @@ impl Ready {
 }
 
 /// Gets one ready for the next step, if there isn't one, and lets it go when none comes.
-pub(super) fn prepare() {
+pub(crate) fn prepare() {
     tokio::spawn(async {
         let since = {
             let mut ready = READY.lock().await;
@@ -121,6 +121,9 @@ pub(super) fn prepare() {
 
 /// Whether the steps in `question` may just happen. `None`: it didn't say in time.
 pub(super) async fn allows(question: &str) -> Option<bool> {
+    if crate::testmode::enabled() {
+        return super::apps::pretend()["judge"].as_str().and_then(read);
+    }
     let answer = tokio::time::timeout(PATIENCE, async {
         let kept = READY.lock().await.take();
         let mut one = match kept {

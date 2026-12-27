@@ -464,6 +464,13 @@ pub(crate) fn front() -> Option<crate::chats::Focus> {
     Some(crate::chats::Focus { bundle: f.bundle, editable: f.editable, role: f.role, name: f.name, value: f.value })
 }
 
+/// The app and window in front, for a question to the person.
+pub(crate) fn place() -> Option<String> {
+    let f = ax::focus()?;
+    let window = f.window.filter(|w| !w.trim().is_empty()).map(|w| format!(", window “{}”", w.chars().take(120).collect::<String>()));
+    Some(format!("{}{}", f.app, window.unwrap_or_default()))
+}
+
 /// An app's window as text, for judging a step in it: its name, and what's on it, without
 /// refs. Blocks for up to about `within`.
 pub(crate) fn reading(app: Option<&str>, within: Duration) -> Option<(String, String)> {

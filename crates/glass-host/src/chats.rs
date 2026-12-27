@@ -9,7 +9,8 @@ mod claude;
 pub(crate) mod codex;
 mod judge;
 mod programs;
-pub(crate) use apps::{Focus, Target};
+pub(crate) use apps::{Focus, Target, look_again, place, review};
+pub(crate) use judge::prepare as prepare_judge;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
