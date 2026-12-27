@@ -4,9 +4,11 @@ const num = (v, max) => (Number.isFinite(v) ? Math.min(Math.max(v, 0), max) : nu
 
 export function toOrder(m) {
   if (!m || typeof m !== 'object') return null;
-  if (m.t === 'click' || m.t === 'scroll') {
+  if (['click', 'scroll', 'move', 'down', 'up'].includes(m.t)) {
     const x = num(m.x, 1), y = num(m.y, 1); if (x === null || y === null) return null;
     if (m.t === 'click') return { do: 'click', x, y, right: m.button === 'right', double: m.clicks === 2 };
+    if (m.t === 'move') return { do: 'move', x, y };
+    if (m.t !== 'scroll') return { do: m.t, x, y, right: m.button === 'right' };
     const d = (v) => (Number.isFinite(v) ? Math.round(Math.max(-2000, Math.min(2000, v))) : 0);
     return { do: 'scroll', x, y, dx: d(m.dx), dy: d(m.dy) };
   }

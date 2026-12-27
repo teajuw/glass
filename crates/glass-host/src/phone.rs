@@ -102,7 +102,10 @@ fn origin() -> Option<String> {
 }
 
 fn live(card: u64, g: &Grant) -> Value {
-    json!({ "url": origin().map(|o| format!("{o}{PATH}?ticket={}", issue(card, g))) })
+    // The video shows the whole screen, so an agent kept to some apps gets no ticket: pictures
+    // follow its limits.
+    let origin = origin().filter(|_| g.apps.is_none());
+    json!({ "url": origin.map(|o| format!("{o}{PATH}?ticket={}", issue(card, g))) })
 }
 
 // ---- What `/mcp` offers ----
@@ -319,6 +322,9 @@ enum Said {
     No { id: u64 },
     Control { on: bool },
     Click { x: f32, y: f32, #[serde(default)] button: String, #[serde(default)] clicks: u8 },
+    Move { x: f32, y: f32 },
+    Down { x: f32, y: f32, #[serde(default)] button: String },
+    Up { x: f32, y: f32, #[serde(default)] button: String },
     Scroll { x: f32, y: f32, dx: f32, dy: f32 },
     Text { text: String },
     Key { key: String, #[serde(default)] cmd: bool, #[serde(default)] ctrl: bool, #[serde(default)] alt: bool, #[serde(default)] shift: bool },
@@ -328,6 +334,9 @@ enum Said {
 fn input(said: Said) -> Option<Order> {
     Some(match said {
         Said::Click { x, y, button, clicks } if x.is_finite() && y.is_finite() => Order::Click { x, y, right: button == "right", double: clicks == 2 },
+        Said::Move { x, y } if x.is_finite() && y.is_finite() => Order::Move { x, y },
+        Said::Down { x, y, button } if x.is_finite() && y.is_finite() => Order::Down { x, y, right: button == "right" },
+        Said::Up { x, y, button } if x.is_finite() && y.is_finite() => Order::Up { x, y, right: button == "right" },
         Said::Scroll { x, y, dx, dy } if [x, y, dx, dy].iter().all(|v| v.is_finite()) => {
             Order::Scroll { x, y, dx: dx.clamp(-2000.0, 2000.0), dy: dy.clamp(-2000.0, 2000.0) }
         }
@@ -400,6 +409,7 @@ async fn serve(ws: WebSocket, ticket: Ticket) {
     let say = |v: Value| tx.send(card::say(v));
     let started = Instant::now();
     let mut watching: Option<Watching> = None;
+    let feed = card::new_feed();
     let mut control: Option<Instant> = None;
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     let _ = say(json!({ "t": "mode", "video": true })).await;
@@ -419,9 +429,10 @@ async fn serve(ws: WebSocket, ticket: Ticket) {
                 if let Some(used) = control {
                     if used.elapsed() > FORGOTTEN {
                         control = None;
+                        let _ = orders(Order::LetGo { feed }).await;
                         let _ = say(json!({ "t": "control", "on": false })).await;
                     } else {
-                        let _ = orders(Order::Hold).await;
+                        let _ = orders(Order::Hold { feed: Some(feed) }).await;
                     }
                 }
                 continue;
@@ -436,7 +447,7 @@ async fn serve(ws: WebSocket, ticket: Ticket) {
         let (what, order) = match m {
             Said::Watch { on: true } => {
                 if watching.is_none() {
-                    watching = Some(Watching(tokio::spawn(card::feed(tx.clone(), shared.clone()))));
+                    watching = Some(Watching(tokio::spawn(card::feed(tx.clone(), shared.clone(), feed))));
                 }
                 continue;
             }
@@ -452,10 +463,7 @@ async fn serve(ws: WebSocket, ticket: Ticket) {
             Said::Control { on } => {
                 control = on.then(Instant::now);
                 let _ = say(json!({ "t": "control", "on": on })).await;
-                if !on {
-                    continue;
-                }
-                ("hold", Order::Hold)
+                ("hold", if on { Order::Hold { feed: Some(feed) } } else { Order::LetGo { feed } })
             }
             Said::Stop => ("stop", Order::Stop),
             Said::No { id } => ("no", Order::No { id }),
@@ -499,6 +507,11 @@ mod tests {
         let old = issue(7, &g);
         TICKETS.lock().unwrap().as_mut().unwrap().get_mut(&old).unwrap().until = Instant::now() - Duration::from_secs(1);
         assert!(spend(&old).is_none(), "too old");
+    }
+
+    #[test]
+    fn an_agent_kept_to_some_apps_gets_no_video() {
+        assert!(live(7, &Grant::for_test(Some(vec!["com.example.app".into()])))["url"].is_null());
     }
 
     #[test]

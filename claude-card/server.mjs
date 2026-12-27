@@ -30,14 +30,14 @@ async function show(ws, machine) {
   const say = (m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
   const open = () => ws.readyState === 1;
   let mode = 'video', watching = true, stream = null, again = 0, failed = 0, skipping = false;
-  let control = false, usedAt = 0;
+  let control = false, usedAt = 0, feed; // feed: this stream's number, from a Glass that lets the card draw the pointer
 
   function start() {
     if (stream || !watching || !open() || mode !== 'video') return;
     skipping = false;
     try {
       stream = live(machine, {
-        said: (m) => { failed = 0; if (m.t === 'tick') mac.locked = m.locked === true; if (m.t === 'hello') say({ t: 'mode', video: true }); say(m); },
+        said: (m) => { failed = 0; if (m.t === 'tick') mac.locked = m.locked === true; if (m.t === 'hello') { feed = m.feed; say({ t: 'mode', video: true }); if (control) stream?.order({ do: 'hold', feed }); } say(m); },
         video: (b) => {
           const key = b[0] & 1;
           if (skipping && !key) return;
@@ -84,7 +84,7 @@ async function show(ws, machine) {
     // In order, one at a time: a click has to land before what's typed after it.
     busy = busy.then(() => open() && control && glass.tool(call[0], { ...call[1], machine })).catch((e) => say({ t: 'refused', why: e.message })).finally(() => { waiting--; });
   }
-  function hold(on) { control = on; usedAt = Date.now(); say({ t: 'control', on }); if (on && mode === 'video') stream?.order({ do: 'hold' }); }
+  function hold(on) { control = on; usedAt = Date.now(); say({ t: 'control', on }); if (mode !== 'video') return; if (on) stream?.order({ do: 'hold', feed }); else if (feed !== undefined) stream?.order({ do: 'let_go', feed }); }
 
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(String(raw)); } catch { return; }
@@ -101,7 +101,7 @@ async function show(ws, machine) {
   const holding = setInterval(() => {
     if (!control) return;
     if (Date.now() - usedAt > FORGOTTEN) return hold(false);
-    if (mode === 'video') stream?.order({ do: 'hold' });
+    if (mode === 'video') stream?.order({ do: 'hold', feed });
   }, 2000);
   const longest = setTimeout(() => ws.close(4000, 'ended'), LONGEST);
   ws.on('close', () => { clearInterval(holding); clearTimeout(longest); rest(); });
@@ -171,7 +171,7 @@ async function handle(m, origin) {
   const said = (text, more) => ok({ content: [{ type: 'text', text }], ...more });
   const meta = { ui: { csp: { connectDomains: [origin] }, prefersBorder: false } };
   switch (m.method) {
-    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.0' } });
+    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.1' } });
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: [...tools, ...await glassTools().catch(() => [])] });
     case 'resources/list': return ok({ resources: [{ uri: URI, name: 'My Mac live', mimeType: 'text/html;profile=mcp-app', _meta: meta }] });

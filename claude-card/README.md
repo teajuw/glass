@@ -17,4 +17,5 @@ npm run pack            # builds my-mac-live.mcpb: open it to install it in Clau
 MAC=name npm run pack   # the same, already set to that Mac
 npm test                # with a stand-in for Glass; needs a build first
 GLASS_BIN=../target/debug/glass-host node test/look.mjs   # against `glass --test`; needs Playwright
+GLASS_BIN=../target/debug/glass-host node test/hand.mjs   # times clicks, moves and drags
 ```
