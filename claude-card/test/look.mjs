@@ -14,7 +14,7 @@ Object.assign(window as any, { put, asked: 0 }); (b as any).onrequestdisplaymode
 b.oninitialized = async () => { await b.sendToolInput({ arguments: {} }); await b.sendToolResult({ content: [], structuredContent: {}, _meta: await (await fetch('/meta')).json() } as any); };
 await b.connect(new PostMessageTransport(f.contentWindow, f.contentWindow)); f.src = 'http://127.0.0.1:8091/';` }, bundle: true, format: 'esm', write: false })).outputFiles[0].text;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glass-')), env = { GLASS_CONFIG_DIR: dir, GLASS_CODEX_PATH: '/nonexistent' }, bin = path.resolve(process.env.GLASS_BIN), base = 'http://127.0.0.1:8092';
-const mac = spawn(bin, ['--test', '--http-port', '8092', '--wt-port', '8093', '--log-dir', dir, '--downloads-dir', dir, '--fps', '30', '--bind', '127.0.0.1'], { env: { ...process.env, ...env, GLASS_TEST_OS: 'macos' }, stdio: 'ignore' });
+const glass = () => spawn(bin, ['--test', '--http-port', '8092', '--wt-port', '8093', '--log-dir', dir, '--downloads-dir', dir, '--fps', '30', '--bind', '127.0.0.1'], { env: { ...process.env, ...env, GLASS_TEST_OS: 'macos' }, stdio: 'ignore' }); let mac = glass();
 while (!fs.existsSync(path.join(dir, 'status.json'))) await new Promise((r) => setTimeout(r, 100));
 const s = start({ ...env, GLASS_BIN: bin }), { html: c, shown } = await s.card(); if (shown.isError) throw new Error(shown.content[0].text);
 // Claude, using the Mac through Glass's own tools.
@@ -70,5 +70,10 @@ sure(await menu() === 'Back to the chat', 'the menu brings it back'); await f.cl
 const moves = await p.evaluate(() => window.asked); await p.evaluate(() => window.put('fullscreen', 10)); await wait(() => document.body.classList.contains('full')); sure(await p.evaluate(() => window.asked) === moves, 'Claude can open it beside the chat by itself');
 for (const width of [620, 320]) { await p.setViewportSize({ width, height: 800 }); await p.waitForTimeout(250); const r = await full(); sure(r.fills && r.fits && r.left === 10 && Math.abs(r.ratio - 1.6) < 0.4, `it fits a panel ${width} wide: ${JSON.stringify(r)}`); await shot(`panel-${width}`); }
 await p.evaluate(() => { window.refuse = true; }); await menu(); await f.click('#big'); await wait(() => /can't move/.test(document.querySelector('#note').innerText)); sure(true, 'it says so when Claude refuses');
+// Glass crashes and comes back; then again, with Stop pressed while it's away.
+await p.evaluate(() => { window.refuse = false; }); const die = async () => { const gone = new Promise((r) => mac.once('exit', r)); mac.kill('SIGKILL'); await gone; }, playing = () => wait(() => /^(Live|You have control)$/.test(document.querySelector('#note').innerText) && !document.querySelector('#stop').disabled);
+await die(); fs.rmSync(path.join(dir, 'agent-status.json')); await wait(() => document.querySelector('#dot').className === 'dot'); sure(true, `while Glass is away, it says so: "${await now('note')}"`); mac = glass(); await playing(); sure(true, 'the picture comes back by itself');
+await die(); await wait(() => document.querySelector('#dot').className === 'dot'); await f.click('#stop'); await p.waitForTimeout(1500); sure(await now('stop') === 'Stopping' && /^Held back/.test(await now('did')), `Stop pressed while it's away: "${await now('did')}"`); await shot('stopping-away');
+sure((await s.call('tools/call', { name: 'click', arguments: { x: 5, y: 5 } })).result.isError, 'Claude is held back meanwhile'); mac = glass(); await wait(() => document.querySelector('#stop').innerText === 'Stopped'); sure(JSON.parse(fs.readFileSync(path.join(dir, 'agent-status.json'), 'utf8')).stopped, 'and the Mac has it once Glass is back');
 sure(!log.length, `no page errors ${log}`);
 await br.close(); claude.kill(); s.stop(); mac.kill(); process.exit();

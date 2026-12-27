@@ -1535,7 +1535,7 @@ mod tests {
     #[tokio::test]
     async fn looking_brings_an_agent_up_to_date_but_not_from_inside_a_batch() {
         let who = "own:up-to-date-test";
-        let step = |starts| as_step(who, starts, async { up_to_date() });
+        let step = |starts| as_step(who, starts, false, async { up_to_date() });
         assert!(step(false).await.is_ok(), "its first");
         seen(|s| s.insert(who.into(), 1));
         also_human();
@@ -1549,6 +1549,26 @@ mod tests {
         assert!(step(false).await.is_ok());
         // An older `glass mcp` doesn't say who it is.
         assert!(act_in(Part::default(), Action::Apps, |_| async { up_to_date().map(|()| json!({})) }).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn what_was_planned_before_a_restart_is_off() {
+        let who = "own:restart-test";
+        let step = |starts| as_step(who, starts, true, async { up_to_date() });
+        assert!(step(false).await.is_err(), "it acted here before, and nothing is known of it");
+        let part = Part { who: who.into(), before: true, ..Part::default() };
+        act_in(part.clone(), Action::Apps, |_| async { Ok(json!({})) }).await.unwrap();
+        assert!(step(false).await.is_err(), "that isn't looking at the screen");
+        act_in(part, Action::Screenshot { display: None, max_width: None, max_height: None, marks: false }, |_| async { Ok(json!({})) }).await.unwrap();
+        assert!(step(false).await.is_ok());
+        assert!(as_step("own:restart-test-2", true, true, async { up_to_date() }).await.is_ok(), "opening something needs no look");
+    }
+
+    #[test]
+    fn a_step_held_up_on_the_way_is_too_late() {
+        assert!(!too_late(None, 1_000_000) && !too_late(Some(995_000), 1_000_000));
+        assert!(too_late(Some(980_000), 1_000_000));
+        assert!(!too_late(Some(1_000_500), 1_000_000), "clocks differ a little");
     }
 
     #[test]
