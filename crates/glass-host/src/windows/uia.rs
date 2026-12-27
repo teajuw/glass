@@ -525,6 +525,14 @@ pub fn focus_takes_text() -> Option<bool> {
     }
 }
 
+/// Not read here yet: a chat goes on asking about each step.
+pub fn chain_at(_: f64, _: f64) -> Option<(i32, bool, Vec<(String, Option<String>)>)> {
+    None
+}
+pub fn app_of(_: i32) -> Option<(String, String)> {
+    None
+}
+
 /// The app, window and element that have the keyboard, for an agent to know where its
 /// input went without a screenshot.
 pub fn focus() -> Option<crate::elements::Focus> {

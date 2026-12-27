@@ -3,11 +3,15 @@
 //! belongs to the computer, not to the viewer that started it: it goes on working when that viewer
 //! leaves, and every owner's viewer sees it, its questions and its answers.
 
+mod answers;
+mod apps;
 mod claude;
 pub(crate) mod codex;
+mod judge;
 mod programs;
+pub(crate) use apps::{Focus, Target};
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -172,6 +176,9 @@ pub enum ClientChat {
         answers: Option<Value>,
         #[serde(default)]
         note: Option<String>,
+        /// Not a no: they couldn't tell. Goes with `allow: false`, to keep the two apart.
+        #[serde(default)]
+        unclear: bool,
     },
     /// Everything kept of a chat.
     History { id: u64 },
@@ -330,6 +337,10 @@ struct Chat {
     working: bool,
     /// Open permission questions: request id to the tool input to allow it with.
     asks: HashMap<String, Value>,
+    /// Questions being looked at (`apps::review`), not up yet.
+    checking: HashSet<String>,
+    /// What each open question is about, to keep with its answer.
+    about: HashMap<String, answers::Question>,
     /// Settings asked for but not yet confirmed: the request, and what to go back to.
     undo: HashMap<String, (Option<String>, Option<Option<String>>)>,
     updated: u64,
@@ -337,7 +348,20 @@ struct Chat {
     turn: Option<Instant>,
 }
 
+/// A message without what an app adds to it for the agent.
+fn said(text: &str) -> &str {
+    text.split("\n\n[Sent from Glass").next().unwrap_or(text)
+}
+
 impl Chat {
+    /// What the person said lately, the last message at the end.
+    fn asked(&self) -> String {
+        let mut all: Vec<String> =
+            self.events.iter().rev().filter(|e| e["kind"] == "user").filter_map(|e| e["text"].as_str()).take(3).map(|t| said(t).chars().take(600).collect()).collect();
+        all.reverse();
+        all.join("\nThen: ")
+    }
+
     fn summary(&self) -> Summary {
         Summary {
             id: self.id,
@@ -462,11 +486,15 @@ pub async fn handle(msg: ClientChat, out: &mpsc::UnboundedSender<ServerMsg>) -> 
                 p.interrupt();
             }
         }
-        ClientChat::Answer { id, request, allow, answers, note } => {
+        ClientChat::Answer { id, request, allow, answers, note, unclear } => {
             let mut chats = CHATS.chats.lock().unwrap();
             let chat = chats.get_mut(&id).context("That chat is gone.")?;
             // Answered already, here or on another device.
             let Some(input) = chat.asks.remove(&request) else { return Ok(()) };
+            if let Some(q) = chat.about.remove(&request) {
+                let answer = if allow { "yes" } else if unclear { "unclear" } else { "no" };
+                answers::keep(&q, answer, note.as_deref());
+            }
             if let Some(p) = &mut chat.proc {
                 p.answer(&request, &input, allow, answers.as_ref(), note.as_deref());
             }
@@ -584,6 +612,8 @@ fn start(agent: Agent, cwd: &str, model: Option<String>, mode: Option<String>, t
         proc: None,
         working: false,
         asks: HashMap::new(),
+        checking: HashSet::new(),
+        about: HashMap::new(),
         undo: HashMap::new(),
         updated: now_ms(),
         turn: None,
@@ -627,6 +657,13 @@ fn send(id: u64, text: &str) -> Result<()> {
         chat.turn = Some(Instant::now());
     }
     chat.working = true;
+    if chat.agent == Agent::Claude && chat.mode == "default" {
+        judge::prepare();
+    }
+    // The phone app sends the reason for an answer as a message of its own.
+    if text.starts_with("Why I said ") {
+        answers::keep_why(said(text));
+    }
     emit(chat, json!({"kind": "user", "text": text}));
     Ok(())
 }
@@ -729,13 +766,35 @@ fn on_line(id: u64, run: u64, line: &str) {
                     p.answer(&request, &input, true, None, None);
                 }
             }
+            Out::Ask { request, event, input } if agent == Agent::Claude && event["name"].as_str().is_some_and(apps::asks_the_person) => {
+                if let Some(p) = &mut chat.proc {
+                    p.answer(&request, &input, true, None, None);
+                }
+            }
+            // Most steps on the screen needn't be asked about.
+            Out::Ask { request, event, input }
+                if agent == Agent::Claude && chat.mode == "default" && event["name"].as_str().and_then(apps::screen_tool).is_some() =>
+            {
+                chat.checking.insert(request.clone());
+                let asked = chat.asked();
+                tokio::spawn(async move {
+                    let tool = event["name"].as_str().and_then(apps::screen_tool).unwrap_or_default();
+                    let review = apps::review(tool, &input, &asked).await;
+                    reviewed(id, run, request, event, input, review);
+                });
+            }
             Out::Ask { request, event, input } => {
-                chat.asks.insert(request, input);
-                emit(chat, event);
+                if input.get("questions").is_none() {
+                    let tool = event["name"].as_str().unwrap_or("").to_owned();
+                    let q = answers::Question { about: claude::summary(&tool, &input), tool, by: "rules" };
+                    chat.about.insert(request.clone(), q);
+                }
+                put_up(chat, request, event, input);
                 changed = true;
-                crate::push::activity(&format!("{} is asking", agent.name()), &chat.title, &format!("chat-ask-{id}"));
             }
             Out::Cancel(request) => {
+                chat.checking.remove(&request);
+                chat.about.remove(&request);
                 if chat.asks.remove(&request).is_some() {
                     emit(chat, json!({"kind": "answered", "request": request, "cancelled": true}));
                     changed = true;
@@ -768,6 +827,8 @@ fn on_line(id: u64, run: u64, line: &str) {
                 chat.working = false;
                 // A question it was waiting on no longer is.
                 chat.asks.clear();
+                chat.checking.clear();
+                chat.about.clear();
                 chat.undo.clear();
                 // A long turn's end is worth a notification (a short one, you saw).
                 if chat.turn.take().is_some_and(|t| t.elapsed() >= NOTIFY_AFTER) {
@@ -820,6 +881,38 @@ fn on_line(id: u64, run: u64, line: &str) {
     }
 }
 
+/// Puts a question to the person.
+fn put_up(chat: &mut Chat, request: String, event: Value, input: Value) {
+    chat.asks.insert(request, input);
+    emit(chat, event);
+    crate::push::activity(&format!("{} is asking", chat.agent.name()), &chat.title, &format!("chat-ask-{}", chat.id));
+}
+
+/// A question about a step on the screen has been looked at: answers it if it's an ordinary
+/// one, or puts it up.
+fn reviewed(id: u64, run: u64, request: String, event: Value, input: Value, review: apps::Review) {
+    let mut chats = CHATS.chats.lock().unwrap();
+    let Some(chat) = chats.get_mut(&id).filter(|c| c.proc.as_ref().is_some_and(|p| p.run == run)) else {
+        return;
+    };
+    // Taken back meanwhile, or the turn is over.
+    if !chat.checking.remove(&request) {
+        return;
+    }
+    let tool = event["name"].as_str().unwrap_or("a step").to_owned();
+    tracing::info!("chats: chat {id}: {tool}: {}, by {}", if review.ask { "ask" } else { "go" }, review.by);
+    if !review.ask || chat.mode == "bypassPermissions" {
+        if let Some(p) = &mut chat.proc {
+            p.answer(&request, &input, true, None, None);
+        }
+        return;
+    }
+    chat.about.insert(request.clone(), answers::Question { tool, about: review.about, by: review.by });
+    put_up(chat, request, event, input);
+    drop(chats);
+    broadcast(list());
+}
+
 fn glass_off(agent: Agent) -> String {
     format!("Glass’s tools didn’t start, so {} can’t see or use this computer’s screen in this chat.", agent.name())
 }
@@ -846,6 +939,8 @@ fn on_exit(id: u64, run: u64, code: Option<i32>, stderr: &str) {
     tracing::info!("chats: chat {id}'s {} exited ({code:?})", chat.agent.id());
     chat.proc = None;
     chat.asks.clear();
+    chat.checking.clear();
+    chat.about.clear();
     let was_working = std::mem::replace(&mut chat.working, false);
     let detail = plain(stderr);
     let (detail, program) = (detail.trim(), chat.agent.program());
