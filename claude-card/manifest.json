@@ -1,0 +1,14 @@
+{
+  "manifest_version": "0.3",
+  "name": "my-mac-live",
+  "display_name": "My Mac live",
+  "version": "0.1.0",
+  "description": "Watch and take over a Mac running Glass, inside a Claude chat. Nothing goes online: it works only in Claude Desktop on this computer.",
+  "author": { "name": "teajuw" },
+  "server": { "type": "node", "entry_point": "server.mjs", "mcp_config": { "command": "node", "args": ["${__dirname}/server.mjs"] } },
+  "tools": [
+    { "name": "show_my_mac", "description": "Show a Mac live in the chat" },
+    { "name": "list_my_macs", "description": "List the Macs Glass can reach" }
+  ],
+  "compatibility": { "platforms": ["darwin"] }
+}
