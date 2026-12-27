@@ -72,6 +72,16 @@ pub fn passkeys() -> usize {
     load().len()
 }
 
+/// Where a browser can unlock this Mac: the page its newest passkey was made on. None if that
+/// was only ever in the Glass app, whose passkeys belong to no page.
+pub fn page() -> Option<String> {
+    page_of(load())
+}
+
+fn page_of(passkeys: Vec<Passkey>) -> Option<String> {
+    passkeys.into_iter().rev().map(|p| p.origin).find(|o| o.starts_with("https://") && !o.ends_with(".invalid"))
+}
+
 /// Forgets every passkey, and the password with them.
 pub fn off() -> Result<()> {
     match std::fs::remove_file(file()) {
@@ -261,5 +271,19 @@ pub mod fake {
         lock(false);
         crate::testmode::record("unlock", serde_json::json!("password"));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_to_unlock_on_is_one_a_browser_can_open() {
+        let made = |origin: &str| Passkey { id: "a".into(), key: "b".into(), origin: origin.into(), sealed: "c".into() };
+        let (page, app) = ("https://mac.tail1234.ts.net:8080", "https://0123.glass-app.invalid");
+        assert_eq!(page_of(vec![]), None);
+        assert_eq!(page_of(vec![made(app), made("http://localhost:8080")]), None);
+        assert_eq!(page_of(vec![made("https://old.example"), made(page), made(app)]).as_deref(), Some(page));
     }
 }

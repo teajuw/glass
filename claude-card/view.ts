@@ -15,12 +15,13 @@ const live = () => { if (!over) note(held ? 'You have control' : 'Live', true); 
 const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; canvas.style.cursor = on && quick ? 'default' : ''; $('spot').hidden = $('swap').hidden = !on; if (on) take(); else { pressed = ''; at = null; field.value = ''; field.blur(); } tell(); };
 
 // What Claude is doing, whether it's stopped, and whether it needs a yes.
-let last: { text: string; at: number } | null = null, stopped = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [], locked = false, awake = 0;
+let last: { text: string; at: number } | null = null, stopped = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [], locked = false, page = '', refused = false, awake = 0;
 function tell() {
   stop.hidden = !video || over; stop.disabled = stopped; stop.textContent = stopped ? 'Stopped' : 'Stop';
   if (over) return;
   $('awake').textContent = awake && !locked ? `Screen stays on until ${new Date(awake * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
-  $('locked').hidden = !locked;
+  $('locked').hidden = !locked; $('unlock').hidden = !page || refused;
+  $('lockedHow').textContent = refused ? `Claude can't open Glass from here. Unlock it at ${page}` : page ? "Claude can't unlock it. Unlock it in Glass, then ask Claude to carry on" : "Claude can't unlock it. Unlock this Mac, then ask Claude to carry on";
   document.body.classList.toggle('typing', typing());
   $('did').textContent = held && !stopped ? (typing() ? `Your typing goes to ${$('name').textContent}` : `Click the picture to type on ${$('name').textContent}`) : stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : chat ? 'For live video, turn on Tailscale and come back' : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
   const a = asks[0]; $('ask').hidden = !a; if (!a) return;
@@ -69,7 +70,7 @@ function heard(m: any) {
     case 'mode': video = m.video; break;
     case 'hello': asks = m.asks; quick = m.feed !== undefined; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped && !was && m.t === 'status') told(); break; }
     case 'asks': asks = m.asks; break;
-    case 'tick': locked = m.locked === true; awake = m.awake ?? 0; break;
+    case 'tick': locked = m.locked === true; page = locked && /^https:\/\//.test(m.unlock ?? '') ? m.unlock : ''; refused &&= locked; awake = m.awake ?? 0; break;
     case 'did': last = { text: words(m.kind, m.detail), at: Date.now() }; break;
     case 'pointer': if (held) pointer(m); return;
     case 'control': hold(m.on); live(); return;
@@ -191,7 +192,10 @@ const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-exp
 more.onclick = () => unfold(menu.hidden);
 document.addEventListener('click', (e) => { if (e.target !== more) unfold(false); });
 
-const app = new App({ name: 'my-mac-live', version: '0.3.3' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
+// Glass's own page, where the passkey is asked for: opening it is all this does, so it's no matter who clicks.
+$('unlock').onclick = () => { app.openLink({ url: page }).then((r) => { refused = !!r.isError; }, () => { refused = true; }).then(tell); };
+
+const app = new App({ name: 'my-mac-live', version: '0.3.4' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
 const fit = () => { const c: any = app.getHostContext(); document.body.classList.toggle('full', c?.displayMode === 'fullscreen'); big.hidden = c?.displayMode === 'fullscreen' || (c?.availableDisplayModes && !c.availableDisplayModes.includes('fullscreen')); };
 big.onclick = () => app.requestDisplayMode({ mode: 'fullscreen' }).catch(() => note("Claude can't make it bigger here", true));
 app.onhostcontextchanged = fit;

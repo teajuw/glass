@@ -87,10 +87,16 @@ pub fn asks() -> Vec<Value> {
     computer::asks().into_iter().filter(|a| a["kind"] != "consent").collect()
 }
 
-/// Whether the screen is locked, and until when it's kept on for a job.
+/// Whether the screen is locked (and the page to unlock it on, if a passkey can), and until when
+/// it's kept on for a job.
 pub async fn screen() -> Value {
-    let locked = tokio::task::spawn_blocking(crate::unlock::locked).await.unwrap_or(false);
-    json!({ "t": "tick", "locked": locked, "awake": crate::awake::until() })
+    let (locked, unlock) = tokio::task::spawn_blocking(|| {
+        let locked = crate::unlock::locked();
+        (locked, if locked { crate::unlock::page() } else { None })
+    })
+    .await
+    .unwrap_or_default();
+    json!({ "t": "tick", "locked": locked, "unlock": unlock, "awake": crate::awake::until() })
 }
 
 // ---- The person's hand ----

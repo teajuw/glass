@@ -6,7 +6,7 @@ An MCP App that shows a Mac running Glass inside a Claude chat, so you can watch
 - **When Claude needs your yes**, the card shows the question and a No. Say yes in Glass: Claude can click what's on the Mac's screen, so a Yes here could be Claude's own.
 - **Take control** is in the ⋯ menu, as a backup. Claude waits while you have it.
 - **One Mac at a time.** Choose which in the extension's settings ("Which Mac": its name in Glass). Empty means this computer. Ask for another by name in the chat. Glass's own tools come with this extension, so Claude acts on the Mac you're watching. Remove a separate `glass` server from Claude Desktop, or Claude may use that one instead, on this computer.
-- **Locked and asleep.** Claude can't unlock a Mac, and the card says when one is locked. While the card is showing, the screen stays on. For longer jobs Claude can ask to keep it on for 5 to 240 minutes: you say yes in Glass, and it ends by itself or on Stop.
+- **Locked and asleep.** Claude can't unlock a Mac, and the card says when one is locked. If you've turned on Glass's passkey unlock in a browser, **Unlock** opens Glass there. While the card is showing, the screen stays on. For longer jobs Claude can ask to keep it on for 5 to 240 minutes: you say yes in Glass, and it ends by itself or on Stop.
 - **Only with the judge.** Without a Glass that judges Claude's steps, the card shows the Mac and gives Claude nothing to act with.
 - **Nothing goes online.** The card connects to a small server on the same computer (`127.0.0.1`), behind a secret that the chat doesn't get. Other Macs are reached the way Glass already does, over your tailnet.
 - **An older Glass** without `glass live` shows about 10 screenshots a second, with no Stop.
