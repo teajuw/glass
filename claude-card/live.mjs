@@ -1,5 +1,5 @@
 // The screen as video, and what Claude is doing, from Glass's own `glass live` command.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { find } from './glass.mjs';
 
 const JSON_PART = 1;
@@ -16,6 +16,17 @@ export function parts(on) {
   };
 }
 
+const OLD = /unrecognized subcommand|unexpected argument|too old/i;
+const plain = (why) => (why.trim().split('\n').find((l) => /\S/.test(l)) ?? '').replace(/^error:\s*/i, '');
+
+/** One order and its answer, outside any card. Null from a Glass that doesn't know it. */
+export function order(machine, o) {
+  return new Promise((ok, no) => execFile(find(), ['live', ...(machine ? ['--machine', machine] : []), '--order', JSON.stringify(o)], { timeout: 15_000 }, (e, out, err) => {
+    if (!e) { try { return ok(JSON.parse(out)); } catch { return no(new Error('Glass gave no answer.')); } }
+    OLD.test(err) ? ok(null) : no(new Error(plain(err) || 'Glass took too long to answer.'));
+  }));
+}
+
 /**
  * Starts watching. `said` gets each JSON part, `video` each picture (a flags byte, then H.264).
  * `ended` hears why it stopped: `old` when this Glass has no live video.
@@ -23,7 +34,7 @@ export function parts(on) {
 export function live(machine, { said, video, ended }) {
   const child = spawn(find(), ['live', ...(machine ? ['--machine', machine] : [])], { stdio: ['pipe', 'pipe', 'pipe'] });
   let why = '', started = false, over = false;
-  const end = () => { if (over) return; over = true; const last = why.trim().split('\n').find((l) => /\S/.test(l)) ?? ''; ended({ old: !started && /unrecognized subcommand|unexpected argument|too old/i.test(why), why: last.replace(/^error:\s*/i, '') || 'Glass stopped answering.' }); };
+  const end = () => { if (over) return; over = true; ended({ old: !started && OLD.test(why), why: plain(why) || 'Glass stopped answering.' }); };
   child.stderr.on('data', (d) => { why = (why + d).slice(-4000); });
   child.stdout.on('data', parts((kind, body) => { if (over) return; started = true; kind === JSON_PART ? said(JSON.parse(String(body))) : video(body); }));
   child.stdin.on('error', () => {}); child.on('error', end); child.on('close', end);

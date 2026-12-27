@@ -62,6 +62,11 @@ fn load() -> Vec<Passkey> {
     })
 }
 
+/// Whether this Mac's screen is locked now (false where Glass can't tell).
+pub fn locked() -> bool {
+    os::locked().ok().flatten().is_some()
+}
+
 /// How many passkeys can unlock this Mac.
 pub fn passkeys() -> usize {
     load().len()

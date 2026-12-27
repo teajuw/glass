@@ -2,13 +2,18 @@
   "manifest_version": "0.3",
   "name": "my-mac-live",
   "display_name": "My Mac live",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Watch Claude use a Mac running Glass, inside the chat, and stop it with one button. Nothing goes online: it works only in Claude Desktop on this computer.",
   "author": { "name": "teajuw" },
-  "server": { "type": "node", "entry_point": "server.mjs", "mcp_config": { "command": "node", "args": ["${__dirname}/server.mjs"] } },
+  "server": { "type": "node", "entry_point": "server.mjs", "mcp_config": { "command": "node", "args": ["${__dirname}/server.mjs"], "env": { "MAC": "${user_config.mac}" } } },
+  "user_config": {
+    "mac": { "type": "string", "title": "Which Mac", "description": "The Mac Claude shows and uses unless you name another: its name in Glass. Leave it empty for this computer.", "required": false, "default": "" }
+  },
+  "tools_generated": true,
   "tools": [
     { "name": "show_my_mac", "description": "Show a Mac live in the chat" },
-    { "name": "list_my_macs", "description": "List the Macs Glass can reach" }
+    { "name": "list_my_macs", "description": "List the Macs Glass can reach" },
+    { "name": "ask_to_keep_awake", "description": "Ask you to keep the Mac's screen on for a job" }
   ],
   "compatibility": { "platforms": ["darwin"] }
 }

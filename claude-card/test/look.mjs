@@ -37,8 +37,16 @@ await f.click('#c', { position: { x: 100, y: 100 } }); await p.waitForTimeout(30
 const mine = await input(); sure(mine.some((e) => e.t === 'move') && mine.length > 3, `taking over reaches the Mac: ${JSON.stringify(mine).slice(0, 300)}`); const before = heard.length; does('click', { x: 10, y: 10 }); await p.waitForTimeout(6000);
 sure(heard.length === before, 'Claude waits while you hold the Mac'); await shot('held'); await f.click('#back');
 await p.waitForTimeout(6500); sure(heard.length === before + 1 && !heard.at(-1).result.isError, 'and carries on after you give it back');
+await fetch(`${base}/test/locked?on=true`, { method: 'POST' }); await wait(() => !document.querySelector('#locked').hidden); await shot('locked'); sure(/locked/.test((await s.card()).shown.content[0].text), 'a locked Mac says so, on the card and to Claude');
+await fetch(`${base}/test/locked?on=false`, { method: 'POST' }); await wait(() => document.querySelector('#locked').hidden);
+// Keeping it awake: Claude asks through the card's own tools, the yes is given on Glass's page.
+const awake = async () => (await s.call('tools/call', { name: 'ask_to_keep_awake', arguments: { minutes: 60, why: 'renaming your photos' } })).result.content[0].text;
+await awake(); await wait(() => document.querySelector('#ask').innerText.includes('60 minutes')); await shot('awake-asks'); sure(/hasn't answered/.test(await awake()), 'it asks before keeping the Mac awake');
+const viewer = await br.newPage(); await viewer.goto(`${base}/#t=${fs.readFileSync(path.join(dir, 'token'), 'utf8').trim()}`); await viewer.getByRole('button', { name: 'Allow', exact: true }).click({ timeout: 15000 });
+await wait(() => document.querySelector('#awake').innerText.includes('until')); await shot('awake'); sure(/stays on until/.test(await awake()), `after a yes in Glass: ${await now('awake')}`); await viewer.close();
 const t0 = Date.now(); await f.click('#stop'); await wait(() => document.querySelector('#stop').innerText === 'Stopped'); sure(true, `Stop shows in ${Date.now() - t0} ms`); await fetch(`${base}/test/input`, { method: 'DELETE' });
 does('click', { x: 50, y: 50 }); await p.waitForTimeout(700); sure(heard.at(-1).result.isError && !(await input()).length, `Claude is refused: ${JSON.stringify(heard.at(-1).result.content)}`); await shot('stopped');
+await wait(() => !document.querySelector('#awake').innerText); sure(true, 'Stop also lets the Mac sleep');
 sure(JSON.stringify(await p.evaluate(() => window.told ?? '')).includes('stopped you'), 'the chat is told');
 await f.click('#more'); await f.click('#big'); await p.waitForTimeout(400); await shot('full'); await p.setViewportSize({ width: 390, height: 700 }); await p.waitForTimeout(300); await shot('phone');
 sure(!log.length, `no page errors ${log}`);

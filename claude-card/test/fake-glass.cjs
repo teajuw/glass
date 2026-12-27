@@ -9,9 +9,16 @@ const say = (id, content, isError) => process.stdout.write(JSON.stringify({ json
 const log = (x) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(x) + '\n');
 if (process.argv[2] === 'live') {
   if (process.env.FAKE_OLD) { console.error("error: unrecognized subcommand 'live'"); process.exit(2); }
+  const at = process.argv.indexOf('--order'), awake = process.env.FAKE_LOG + '.awake';
+  if (process.argv.includes('nowhere')) { console.error('Error: no machine called "nowhere"'); process.exit(1); }
+  if (at > 0) {
+    const o = JSON.parse(process.argv[at + 1]), on = process.argv.indexOf('--machine'); log([on > 0 ? process.argv[on + 1] : 'this', o]);
+    console.log(JSON.stringify(o.do === 'state' ? { status: { stopped: false, paused: false }, locked: !!process.env.FAKE_LOCKED, awake: null } : fs.existsSync(awake) ? { awake: 'no' } : (fs.writeFileSync(awake, ''), { awake: 'asked' }))); return;
+  }
   const part = (kind, body) => { const b = Buffer.from(body), h = Buffer.alloc(5); h.writeUInt32BE(b.length + 1); h[4] = kind; process.stdout.write(Buffer.concat([h, b])); }, tell = (m) => part(1, JSON.stringify(m));
   const ask = { id: 7, kind: 'confirm', text: 'Send the email to Sam?' }; let stopped = false;
   tell({ t: 'hello', status: { stopped, paused: false }, asks: [ask] }); tell({ t: 'did', kind: 'type', detail: '"hello"' });
+  tell({ t: 'tick', locked: !!process.env.FAKE_LOCKED, awake: null });
   setInterval(() => part(2, [1, 0, 0, 0, 1, 0x67]), 30);
   rl.createInterface({ input: process.stdin }).on('line', (l) => { const o = JSON.parse(l); log(o); if (o.do === 'stop') tell({ t: 'status', status: { stopped: true, paused: false } }); if (o.do === 'no') tell({ t: 'asks', asks: [] }); }).on('close', () => process.exit(0));
   return;
@@ -20,6 +27,8 @@ if (process.argv.includes('--by') && process.env.FAKE_OLD) { console.error("erro
 if (process.env.FAKE_ARGS) fs.appendFileSync(process.env.FAKE_ARGS, process.argv.slice(2).join(' ') + '\n');
 rl.createInterface({ input: process.stdin }).on('line', (l) => {
   const m = JSON.parse(l); if (m.method === 'initialize') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: {} }) + '\n');
+  if (m.method === 'ping') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: {} }) + '\n');
+  if (m.method === 'tools/list') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { tools: ['screenshot', 'click', 'connect', 'app_link', 'list_machines'].map((name) => ({ name, inputSchema: { type: 'object', properties: {} } })) } }) + '\n');
   const { name, arguments: a } = m.params;
   if (a.machine === 'nowhere') return say(m.id, [{ type: 'text', text: 'no machine called "nowhere"' }], true);
   if (name === 'screenshot') return setTimeout(() => say(m.id, [{ type: 'image', mimeType: 'image/png', data: png(a.max_width, a.max_width * 27 / 64 | 0).toString('base64') }]), 90);
