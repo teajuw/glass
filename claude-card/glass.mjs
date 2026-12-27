@@ -12,10 +12,16 @@ export function find() {
 }
 
 export class Glass {
-  #child; #waiting = new Map(); #id = 0; #ready;
+  #child; #waiting = new Map(); #id = 0; #ready; #starting = false;
 
-  #start() {
-    const child = spawn(find(), ['mcp'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  /** As the person: what they do here isn't Claude's to be judged. An older Glass doesn't know `--by`, and exits. */
+  async #start() {
+    this.#starting = true;
+    try { await this.#run(['mcp', '--by', 'person']).catch(() => { this.#child?.kill(); return this.#run(['mcp']); }); } finally { this.#starting = false; }
+  }
+
+  #run(args) {
+    const child = spawn(find(), args, { stdio: ['pipe', 'pipe', 'ignore'] });
     this.#child = child;
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
@@ -25,7 +31,7 @@ export class Glass {
     });
     const gone = () => {
       if (this.#child !== child) return;
-      this.#child = null; this.#ready = null;
+      this.#child = null; if (!this.#starting) this.#ready = null; // a start under way tries again itself
       for (const w of this.#waiting.values()) { clearTimeout(w.timer); w.no(new Error('Glass stopped answering.')); }
       this.#waiting.clear();
     };
@@ -43,7 +49,7 @@ export class Glass {
   }
 
   async tool(name, args) {
-    await (this.#ready ??= (async () => this.#start())());
+    await (this.#ready ??= this.#start().catch((e) => { this.#ready = null; throw e; }));
     const r = await this.#send('tools/call', { name, arguments: args });
     if (r.isError) throw new Error(r.content?.[0]?.text ?? 'Glass refused.');
     return r.content;

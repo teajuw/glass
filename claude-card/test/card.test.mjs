@@ -1,4 +1,4 @@
-import test from 'node:test'; import assert from 'node:assert/strict'; import WebSocket from 'ws';
+import test from 'node:test'; import assert from 'node:assert/strict'; import WebSocket from 'ws'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { start } from './helper.mjs'; import { toCall, toOrder } from '../input.mjs'; import { parts } from '../live.mjs';
 const size = { width: 1280, height: 540 }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what) => { for (let i = 0; i < 100; i++) { if (f()) return; await sleep(30); } assert.fail(`never: ${what}`); };
@@ -56,4 +56,11 @@ test('with a Glass that has no video, it falls back to pictures', async () => {
     await until(() => s.did().length === 2, 'input'); assert.deepEqual(s.did().map((x) => x[0]), ['click', 'type_text']);
     const newer = join(html); await until(() => c.code === 4001, 'the newest card wins'); newer.ws.close();
   } finally { s.stop(); }
+});
+
+test('it asks Glass as the person, and an older Glass still answers', async () => {
+  for (const [env, args] of [[{}, 'mcp --by person'], [{ FAKE_OLD: '1' }, 'mcp']]) {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'args-')), 'args'), s = start({ ...env, FAKE_ARGS: file });
+    try { for (const c of await Promise.all([s.card(), s.card()])) assert.ok(!c.shown.isError); assert.equal(fs.readFileSync(file, 'utf8').trim(), args); } finally { s.stop(); }
+  }
 });
