@@ -7,6 +7,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const host = (await build({ stdin: { resolveDir: import.meta.dirname, loader: 'ts', contents: `import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 const f = document.querySelector('iframe'); const b = new AppBridge(null as any, { name: 'h', version: '1' }, {} as any, { hostContext: { displayMode: 'inline', availableDisplayModes: ['inline', 'fullscreen'] } as any });
 b.onupdatemodelcontext = async (p) => { (window as any).told = p; return {}; };
+b.onopenlink = async (p) => { ((window as any).opened ??= []).push(p.url); return (window as any).refuse ? { isError: true } : {}; };
 (b as any).onrequestdisplaymode = async () => { f.style.height = '100vh'; b.setHostContext({ displayMode: 'fullscreen', availableDisplayModes: ['inline', 'fullscreen'] } as any); return { mode: 'fullscreen' }; };
 b.oninitialized = async () => { await b.sendToolInput({ arguments: {} }); await b.sendToolResult({ content: [], structuredContent: {}, _meta: await (await fetch('/meta')).json() } as any); };
 await b.connect(new PostMessageTransport(f.contentWindow, f.contentWindow)); f.src = 'http://127.0.0.1:8091/';` }, bundle: true, format: 'esm', write: false })).outputFiles[0].text;
@@ -38,6 +39,12 @@ const mine = await input(); sure(mine.some((e) => e.t === 'move') && mine.length
 sure(heard.length === before, 'Claude waits while you hold the Mac'); await shot('held'); await f.click('#back');
 await p.waitForTimeout(6500); sure(heard.length === before + 1 && !heard.at(-1).result.isError, 'and carries on after you give it back');
 await fetch(`${base}/test/locked?on=true`, { method: 'POST' }); await wait(() => !document.querySelector('#locked').hidden); await shot('locked'); sure(/locked/.test((await s.card()).shown.content[0].text), 'a locked Mac says so, on the card and to Claude');
+sure(!(await f.isVisible('#unlock')), 'no Unlock without a passkey');
+// Only the page of the passkey is read here, so the rest needn't be real.
+const page = 'https://mac.example:8080'; fs.writeFileSync(path.join(dir, 'unlock.json'), JSON.stringify([{ id: 'a', key: 'b', origin: page, sealed: 'c' }, { id: 'd', key: 'e', origin: 'https://0123.glass-app.invalid', sealed: 'f' }]));
+await f.waitForSelector('#unlock', { state: 'visible', timeout: 8000 }); await shot('locked-unlock'); await f.click('#unlock'); await p.waitForTimeout(200); sure(JSON.stringify(await p.evaluate(() => window.opened)) === JSON.stringify([page]), 'Unlock opens Glass, where the passkey is asked for');
+await p.setViewportSize({ width: 390, height: 640 }); await p.waitForTimeout(200); await shot('locked-unlock-phone'); await p.setViewportSize({ width: 820, height: 640 });
+await p.evaluate(() => { window.refuse = true; }); await f.click('#unlock'); await wait((page) => document.querySelector('#lockedHow').innerText.includes(page), page); sure(!(await f.isVisible('#unlock')), "where Claude won't open it, the address is shown");
 await fetch(`${base}/test/locked?on=false`, { method: 'POST' }); await wait(() => document.querySelector('#locked').hidden);
 // Keeping it awake: Claude asks through the card's own tools, the yes is given on Glass's page.
 const awake = async () => (await s.call('tools/call', { name: 'ask_to_keep_awake', arguments: { minutes: 60, why: 'renaming your photos' } })).result.content[0].text;
