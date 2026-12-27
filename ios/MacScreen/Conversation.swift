@@ -321,6 +321,8 @@ struct Conversation {
             return Ask(source: .chat(request: request), title: "", questions: asked)
         }
         let tool = name.components(separatedBy: "__").last?.replacingOccurrences(of: "_", with: " ") ?? name
+        // A connector's tool, such as one that sends an email: the computer has put it in words, in full.
+        if let question = event["question"] as? String { return Ask(source: .chat(request: request), title: question, detail: event["detail"] as? String ?? "") }
         let said = event["title"] as? String ?? ""
         return Ask(source: .chat(request: request), title: said.isEmpty ? "Allow \(tool)?" : said, detail: detail(tool, input))
     }

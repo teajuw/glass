@@ -95,6 +95,11 @@ test("yes allows it, once") {
     expect(ops(out) == ["answer"] && out[0]["allow"] as? Bool == true && out[0]["request"] as? String == "r1")
     expect(c.ask == nil && c.answer(.yes).isEmpty)
 }
+test("an email through a connector is shown in full") {
+    var c = working()
+    _ = c.hear(event(#"{"n":3,"kind":"ask","request":"m","name":"mcp__claude_ai_Gmail__send_message","question":"Send message with Gmail?","detail":"To: sam@example.com\n\nBody:\nHi","input":{"to":"sam@example.com","body":"Hi"}}"#))
+    expect(c.ask?.title == "Send message with Gmail?" && c.ask?.detail == "To: sam@example.com\n\nBody:\nHi")
+}
 test("no turns it down, without a note") {
     var c = asking()
     let out = c.answer(.no)

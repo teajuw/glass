@@ -39,6 +39,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       say({ type: 'system', subtype: 'init', session_id: session, model: 'claude-test-1', cwd: process.cwd(), mcp_servers });
     }
     const text = m.message.content;
+    if (text === 'email me something') {
+      // A connector's tool, asked about as the real one does when a rule in `--settings` says so.
+      const { ask } = JSON.parse(process.argv[process.argv.indexOf('--settings') + 1]).permissions;
+      say({ type: 'control_request', request_id: 'ask-1', request: {
+        subtype: 'can_use_tool', tool_name: 'mcp__claude_ai_Gmail__send_message', display_name: 'Send Message',
+        input: { subject: 'A little something', body: `Hi,\n\n${'Octopuses have three hearts. '.repeat(200)}\nThat is all.`, to: ['me@example.com'] },
+        ...(ask.includes('mcp__*__send*') && { decision_reason_type: 'rule', decision_reason_rule_source: 'flagSettings' }),
+      } });
+      return;
+    }
     for (const piece of ['Looking ', 'into it.']) {
       say({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: piece } }, parent_tool_use_id: null });
     }

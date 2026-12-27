@@ -74,6 +74,7 @@ pub(super) fn chat_args(model: Option<&str>, mode: &str, resume: Option<&str>, g
     ]
     .map(String::from)
     .into();
+    a.extend(["--settings".into(), super::connectors::always_ask()]);
     if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
         a.extend(["--model".into(), m.into()]);
     }
@@ -267,7 +268,7 @@ pub(super) fn parse(line: &str) -> Vec<Out> {
             }
             let name = s(r, "tool_name").unwrap_or_default();
             let input = r.get("input").cloned().unwrap_or(json!({}));
-            let event = json!({
+            let mut event = json!({
                 "kind": "ask",
                 "request": id,
                 "name": name,
@@ -275,6 +276,12 @@ pub(super) fn parse(line: &str) -> Vec<Out> {
                 "summary": summary(&name, &input),
                 "input": clip_value(&input),
             });
+            if let Some((question, detail)) = super::connectors::question(&name, &input) {
+                (event["question"], event["detail"], event["title"]) = (question.into(), detail.into(), Value::Null);
+            }
+            if super::connectors::ours(r) {
+                event["ours"] = true.into();
+            }
             vec![Out::Ask { request: id, event, input }]
         }
         "control_response" => {

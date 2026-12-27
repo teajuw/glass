@@ -855,7 +855,7 @@ impl ChatsView {
         let request = str_of(e, "request").to_string();
         let name = str_of(e, "name");
         let questions = e["input"]["questions"].as_array().filter(|_| name == "AskUserQuestion").cloned();
-        let title = if name == "AskUserQuestion" { format!("{} has a question", self.agent().short) } else { format!("Allow {name}?") };
+        let title = if name == "AskUserQuestion" { format!("{} has a question", self.agent().short) } else { e["question"].as_str().map_or_else(|| format!("Allow {name}?"), Into::into) };
         let mut card = v_flex()
             .p_3()
             .gap_2()

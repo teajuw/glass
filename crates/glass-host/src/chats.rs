@@ -7,6 +7,7 @@ mod answers;
 mod apps;
 mod claude;
 pub(crate) mod codex;
+mod connectors;
 mod judge;
 mod programs;
 pub(crate) use apps::{Focus, Target, look_again, place, review, version};
@@ -763,6 +764,12 @@ fn on_line(id: u64, run: u64, line: &str) {
             Out::Ask { request, input, .. }
                 if agent == Agent::Codex && chat.mode == "bypassPermissions" && input.get("questions").is_none() =>
             {
+                if let Some(p) = &mut chat.proc {
+                    p.answer(&request, &input, true, None, None);
+                }
+            }
+            // Full access never asks, except where something besides our own rule wants it to.
+            Out::Ask { request, event, input } if agent == Agent::Claude && chat.mode == "bypassPermissions" && event["ours"] == true => {
                 if let Some(p) = &mut chat.proc {
                     p.answer(&request, &input, true, None, None);
                 }

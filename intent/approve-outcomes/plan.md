@@ -8,9 +8,12 @@
 6. `elements::version` reads the fields and amounts of the window in front, without a model. `gate.rs` puts them in the question and compares them before the step runs.
 7. Done is an order of its own (`card.rs`), which only answers a request for help.
 
+8. Connector tools (Gmail and other MCP servers in Glass's Claude chats) don't touch the screen, so 6 never sees them. `chats/connectors.rs` gives Claude Code ask rules for tools whose names say they send, buy or delete. Those come before "Auto" and a saved "always allow". The question lists everything the tool was given, the whole text included. Full access still never asks.
+
 ## Proof
 
 - Unit tests in `computer.rs`, `gate.rs` and `elements.rs`.
 - `tests/e2e/judge-agents.spec.mjs`: taking over in the middle of a list, Your turn, Done on a question that needs a yes, and a version that changes.
 - `claude-card/test/look.mjs` and `far.mjs`: the card, from "Your turn" to Done.
 - Not yet: on a real Mac, how well Mail, Messages, Gmail and a shop's checkout say what's in their fields, and whether Claude goes on well after it's told to look.
+- Connectors: unit tests in `connectors.rs`, `tests/e2e/chats.spec.mjs`, and the real Claude Code with a stand-in for its API.
