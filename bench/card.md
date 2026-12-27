@@ -7,7 +7,7 @@ node bench/card.mjs --save "what changed"        # also adds the run to card-his
 node bench/card.mjs --repo ../glass-before       # another checkout, with its own build
 ```
 
-It plays the real card and its server in Chromium against `glass --test`, whose screen is drawn (scrolling text, 1280x800, 60 a second). A line in between adds delay and a speed limit: `home` is 10 ms there and back at 100 Mbps, `away` is 80 ms at 10 Mbps.
+It plays the real card and its server in Chromium against `glass --test`, whose screen is drawn (a sheet and some writing over a soft picture, scrolling, 1280x800, 60 a second). `--page shot.png` shows a picture of your own instead, 1280x800. A line in between adds delay and a speed limit: `home` is 10 ms there and back at 100 Mbps, `away` is 80 ms at 10 Mbps.
 
 | Number | What it times |
 | --- | --- |
