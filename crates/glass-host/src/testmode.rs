@@ -941,6 +941,8 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
             "/test/drop",
             post(|Query(q): Query<DropQuery>| async move { DROP_FRAMES.store(q.frames, Ordering::Relaxed) }),
         )
+        // The clock in the bench marker, for a reader without Glass's own clock sync (bench/card.mjs).
+        .route("/test/clock", get(|| async { Json(serde_json::json!({"us": now_us()})) }))
         .route("/test/updates", get(|| async { Json(serde_json::json!({"count": UPDATES.load(Ordering::Relaxed)})) }))
         .route("/test/fit", get(|| async { Json(serde_json::json!({"requests": *FITS.lock().unwrap()})) }))
         .route("/test/bitrate", get(|| async { Json(serde_json::json!({
