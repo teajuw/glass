@@ -12,7 +12,7 @@ const ask = async (name: string, args: object = {}) => { const r: any = await ap
 const note = (text: string, live = false) => { $('note').textContent = text; $('dot').className = live ? 'dot on' : 'dot'; };
 const send = (m: object) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 const live = () => { if (!over) note(held ? 'You have control' : 'Live', true); };
-const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; if (on) canvas.focus(); };
+const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; canvas.style.cursor = on && quick ? 'default' : ''; if (on) canvas.focus(); else { pressed = ''; at = null; } };
 
 // What Claude is doing, whether it's stopped, and whether it needs a yes.
 let last: { text: string; at: number } | null = null, stopped = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [], locked = false, awake = 0;
@@ -66,10 +66,11 @@ const MOVED = 'Moved to the newer card below';
 function heard(m: any) {
   switch (m.t) {
     case 'mode': video = m.video; break;
-    case 'hello': asks = m.asks; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped && !was && m.t === 'status') told(); break; }
+    case 'hello': asks = m.asks; quick = m.feed !== undefined; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped && !was && m.t === 'status') told(); break; }
     case 'asks': asks = m.asks; break;
     case 'tick': locked = m.locked === true; awake = m.awake ?? 0; break;
     case 'did': last = { text: words(m.kind, m.detail), at: Date.now() }; break;
+    case 'pointer': if (held) pointer(m); return;
     case 'control': hold(m.on); live(); return;
     case 'trouble': note(m.why); return;
     case 'refused': $('did').textContent = m.why; if (m.do === 'stop') { stop.disabled = false; stop.textContent = 'Stop'; } return;
@@ -114,17 +115,37 @@ async function open(machine: string) {
 }
 document.addEventListener('visibilitychange', () => send({ t: 'watch', on: !document.hidden }));
 
+// The person's hand. Everything below reads and shows a place in the picture through `spot`, so
+// a zoomed picture only has to change that.
 const spot = (e: MouseEvent) => { const b = canvas.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height }; };
+// With a Glass that has `feed`, the pointer here is the Mac's own, drawn by this page: it moves at
+// once, and the Mac's follows. An older one only takes whole clicks, and shows a cross.
+let quick = false;
+const side = (e: MouseEvent) => (e.button === 2 || (e.button === 0 && e.ctrlKey) ? 'right' : 'left');
+let at: { x: number; y: number } | null = null, moving = 0, pressed = '';
+const go = () => { moving = 0; if (at) { send({ t: 'move', ...at }); at = null; moving = window.setTimeout(go, 8); } };
+canvas.addEventListener('pointermove', (e) => { if (!held || !quick) return; at = spot(e); if (!moving) go(); });
+canvas.addEventListener('pointerdown', (e) => { if (!held || !quick || pressed || (e.button !== 0 && e.button !== 2)) return; flush(); at = null; canvas.setPointerCapture(e.pointerId); send({ t: 'down', ...spot(e), button: pressed = side(e) }); });
+const lift = (e: PointerEvent) => { if (!pressed) return; at = null; send({ t: 'up', ...spot(e), button: pressed }); pressed = ''; };
+canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 let single = 0;
-canvas.addEventListener('click', (e) => { if (!held) return; flush(); clearTimeout(single); const at = spot(e); if (e.detail >= 2) send({ t: 'click', ...at, clicks: 2 }); else single = window.setTimeout(() => send({ t: 'click', ...at, clicks: 1 }), 180); });
-canvas.addEventListener('contextmenu', (e) => { if (!held) return; e.preventDefault(); flush(); send({ t: 'click', ...spot(e), button: 'right', clicks: 1 }); });
+canvas.addEventListener('click', (e) => { if (!held || quick) return; flush(); clearTimeout(single); const at = spot(e); if (e.detail >= 2) send({ t: 'click', ...at, clicks: 2 }); else single = window.setTimeout(() => send({ t: 'click', ...at, clicks: 1 }), 180); });
+canvas.addEventListener('contextmenu', (e) => { if (!held) return; e.preventDefault(); if (quick) return; flush(); send({ t: 'click', ...spot(e), button: 'right', clicks: 1 }); });
+/** The Mac's pointer as this page's own, at its usual size on screen. */
+function pointer(m: { w: number; h: number; hx: number; hy: number; scale: number; rgba: string }) {
+  const c = document.createElement('canvas'); c.width = m.w; c.height = m.h;
+  c.getContext('2d')!.putImageData(new ImageData(Uint8ClampedArray.from(atob(m.rgba), (x) => x.charCodeAt(0)), m.w, m.h), 0, 0);
+  // Browsers show nothing past 128.
+  const s = Math.max(m.scale || 1, Math.max(m.w, m.h) / 128), where = `${Math.round(m.hx / s)} ${Math.round(m.hy / s)}, default`;
+  canvas.style.cursor = `url("${c.toDataURL()}") ${where}`; canvas.style.cursor = `image-set(url("${c.toDataURL()}") ${s}x) ${where}`;
+}
 let dx = 0, dy = 0, rolling = 0;
-canvas.addEventListener('wheel', (e) => { if (!held) return; e.preventDefault(); dx += e.deltaX; dy += e.deltaY; const at = spot(e); rolling ||= window.setTimeout(() => { send({ t: 'scroll', ...at, dx, dy }); dx = dy = rolling = 0; }, 60); }, { passive: false });
+canvas.addEventListener('wheel', (e) => { if (!held) return; e.preventDefault(); dx += e.deltaX; dy += e.deltaY; const at = spot(e); rolling ||= window.setTimeout(() => { send({ t: 'scroll', ...at, dx, dy }); dx = dy = rolling = 0; }, quick ? 8 : 60); }, { passive: false });
 let typed = '', typing = 0;
 function flush() { clearTimeout(typing); if (typed) send({ t: 'text', text: typed }); typed = ''; }
 canvas.addEventListener('keydown', (e) => {
   if (!held || e.isComposing) return; e.preventDefault();
-  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { typed += e.key; clearTimeout(typing); typing = window.setTimeout(flush, 120); return; }
+  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { typed += e.key; clearTimeout(typing); typing = window.setTimeout(flush, quick ? 8 : 120); return; }
   flush(); send({ t: 'key', key: e.key, cmd: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
 });
 ctl.onclick = () => { unfold(false); send({ t: 'control', on: true, key: hand }); };
@@ -133,7 +154,7 @@ const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-exp
 more.onclick = () => unfold(menu.hidden);
 document.addEventListener('click', (e) => { if (e.target !== more) unfold(false); });
 
-const app = new App({ name: 'my-mac-live', version: '0.3.0' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
+const app = new App({ name: 'my-mac-live', version: '0.3.1' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
 const fit = () => { const c: any = app.getHostContext(); document.body.classList.toggle('full', c?.displayMode === 'fullscreen'); big.hidden = c?.displayMode === 'fullscreen' || (c?.availableDisplayModes && !c.availableDisplayModes.includes('fullscreen')); };
 big.onclick = () => app.requestDisplayMode({ mode: 'fullscreen' }).catch(() => note("Claude can't make it bigger here", true));
 app.onhostcontextchanged = fit;

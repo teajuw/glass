@@ -25,7 +25,7 @@ Claude's phone app reaches a connector from Anthropic's servers, so the connecto
 - Not known until tried: whether Claude's phone app lets the card open a tailnet address.
 
 ## Proof
-`cargo test -p glass-host card::`, `phone::` and `oauth::` too, `npm test` in `claude-card/`, `test/far.mjs` for the phone's card, and `test/look.mjs`, which plays the card in Chromium against a real Glass showing a test pattern while a stand-in agent works.
+`cargo test -p glass-host card::`, `phone::` and `oauth::` too, `npm test` in `claude-card/`, `test/far.mjs` for the phone's card, `test/hand.mjs` for how fast the person's hand reaches the Mac, and `test/look.mjs`, which plays the card in Chromium against a real Glass showing a test pattern while a stand-in agent works.
 
 Then on a Mac: the real screen, Claude Desktop, and the time from Stop to stopped.
 

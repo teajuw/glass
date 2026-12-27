@@ -316,6 +316,8 @@ fn spawn_web(
     }
 }
 
+/// Small packets go out at once: a live picture's last bytes and the answer to a click would
+/// otherwise wait for the other side to acknowledge what came before.
 async fn serve_one(
     listener: std::net::TcpListener,
     app: axum::Router,
@@ -325,11 +327,15 @@ async fn serve_one(
     match tls {
         Some(cfg) => {
             axum_server::from_tcp_rustls(listener, cfg)?
+                .map(|a| a.acceptor(axum_server::accept::NoDelayAcceptor))
                 .serve(service)
                 .await?;
         }
         None => {
-            axum_server::from_tcp(listener)?.serve(service).await?;
+            axum_server::from_tcp(listener)?
+                .acceptor(axum_server::accept::NoDelayAcceptor)
+                .serve(service)
+                .await?;
         }
     }
     Ok(())
