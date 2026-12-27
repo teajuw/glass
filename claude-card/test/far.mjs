@@ -64,6 +64,8 @@ async function run(port, known) {
   const fresh = (await call('card_ticket', { card: shown.structuredContent.card })).structuredContent.url, status = (url, origin = home) => new Promise((ok) => { const w = new WebSocket(url, origin ? { origin } : {}); w.on('open', () => { w.close(); ok(101); }); w.on('unexpected-response', (_, r) => ok(r.statusCode)); w.on('error', () => ok(0)); });
   sure(await status(fresh, 'https://elsewhere.example') === 403 && await status(fresh, null) === 403, "another site's page can't use a ticket, nor spend it");
   sure(await status(fresh) === (known ? 101 : 403) && await status(fresh) === 403 && await status(shown._meta['my-mac-live/live'].url) === 403 && await status(fresh.split('?')[0]) === 403, known ? 'a ticket opens it once' : 'no ticket opens it here');
+  // The line dies just as Stop is pressed: it has to get there all the same.
+  if (known) await f.evaluate(() => { const send = WebSocket.prototype.send; WebSocket.prototype.send = function () { WebSocket.prototype.send = send; this.close(); }; });
   const t0 = Date.now(); await f.click('#stop'); await wait(() => document.querySelector('#stop').innerText === 'Stopped'); sure(true, `Stop shows in ${Date.now() - t0} ms`); sure((await call('click', { x: 5, y: 5 })).isError, 'and Claude is refused'); await shot('stopped');
   await viewer.getByRole('button', { name: /allow|resume/i }).first().click({ timeout: 5000 }).catch(() => {});
   await call('show_my_mac'); await wait(() => /newer card/.test(document.querySelector('#note').innerText)); sure(true, 'a newer card takes over');

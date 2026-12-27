@@ -78,7 +78,7 @@ const MOVED = 'Moved to the newer card';
 function heard(m: any) {
   switch (m.t) {
     case 'mode': video = m.video; break;
-    case 'hello': trouble = false; asks = m.asks; quick = m.feed !== undefined; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped) stopping = false; if (stopped && !was && m.t === 'status') told(); break; }
+    case 'hello': trouble = false; asks = m.asks; quick = m.feed !== undefined; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped) stopping = false; /* it got lost on the way */ else if (stopping && far && (chat || m.t === 'hello')) order({ t: 'stop' }); if (stopped && !was && m.t === 'status') told(); break; }
     case 'stopping': stopping = m.on; if (!m.on) stopped = true; break;
     case 'asks': asks = m.asks; break;
     case 'tick': locked = m.locked === true; page = locked && /^https:\/\//.test(m.unlock ?? '') ? m.unlock : ''; refused &&= locked; awake = m.awake ?? 0; break;

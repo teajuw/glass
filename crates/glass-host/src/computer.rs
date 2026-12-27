@@ -342,6 +342,8 @@ struct Step {
     starts: bool,
     /// See [`Part::before`].
     before: bool,
+    /// When it got here (ms since the epoch), for an action.
+    came: Option<u64>,
 }
 
 tokio::task_local! {
@@ -389,6 +391,10 @@ fn up_to_date() -> Result<(), Refused> {
     if known.is_none() && step.before && !step.starts {
         return Err(Refused(RESTARTED.into()));
     }
+    // Held here for long, while its agent gave up on it and went on.
+    if too_late(step.came, epoch_ms()) && known > step.came {
+        return Err(Refused("You did something else since you sent this, so it didn't run.".into()));
+    }
     let (person, handed) = (person_at(), HANDED_AT.load(std::sync::atomic::Ordering::Relaxed));
     if must_look(known, person, handed, step.starts) {
         return Err(Refused(LOOK_AGAIN.into()));
@@ -399,7 +405,7 @@ fn up_to_date() -> Result<(), Refused> {
 
 /// Runs `f` as a step of `who`'s.
 pub(crate) async fn as_step<T>(who: &str, starts: bool, before: bool, f: impl Future<Output = T>) -> T {
-    STEP.scope(Some(Step { who: who.into(), starts, before }), f).await
+    STEP.scope(Some(Step { who: who.into(), starts, before, came: None }), f).await
 }
 
 /// [`may_act`] for a step the person said yes to: they may have used this computer to say so, and
@@ -414,7 +420,8 @@ pub(crate) async fn act_in<F: Future<Output = Result<Value, Refused>>>(part: Par
         return run(action).await;
     }
     let at = epoch_ms();
-    if action.touches() && too_late(part.at, at) {
+    let touches = action.touches();
+    if touches && too_late(part.at, at) {
         return Err(Refused("This took too long to get here, so it didn't run. Look at the screen, then go on from there.".into()));
     }
     let looks = matches!(action, Action::Screenshot { .. } | Action::Snapshot { .. }) && !part.batch;
@@ -423,9 +430,14 @@ pub(crate) async fn act_in<F: Future<Output = Result<Value, Refused>>>(part: Par
         seen(|s| *s.entry(part.who.clone()).or_insert(at));
     }
     let starts = part.first && (part.chat || matches!(action, Action::Open { .. }));
-    let result = as_step(&part.who, starts, part.before, run(action)).await;
+    let step = Step { who: part.who.clone(), starts, before: part.before, came: Some(at) };
+    let result = STEP.scope(Some(step), run(action)).await;
     if looks && result.is_ok() {
         saw(&part.who, at);
+    }
+    // A command, say, which needs no look first: from here on, what this agent does is known.
+    if touches && !part.before && result.is_ok() {
+        seen(|s| *s.entry(part.who.clone()).or_insert(at));
     }
     result
 }
@@ -1562,6 +1574,26 @@ mod tests {
         act_in(part, Action::Screenshot { display: None, max_width: None, max_height: None, marks: false }, |_| async { Ok(json!({})) }).await.unwrap();
         assert!(step(false).await.is_ok());
         assert!(as_step("own:restart-test-2", true, true, async { up_to_date() }).await.is_ok(), "opening something needs no look");
+    }
+
+    #[tokio::test]
+    async fn a_step_its_agent_gave_up_on_stays_undone() {
+        let who = "own:gave-up-test";
+        let held = |came| STEP.scope(Some(Step { who: who.into(), starts: false, before: false, came: Some(came) }), async { up_to_date() });
+        let now = epoch_ms();
+        saw(who, now - 30_000);
+        assert!(held(now - 25_000).await.is_ok(), "waited while paused, and nothing else happened");
+        saw(who, now);
+        assert!(held(now - 25_000).await.is_err());
+        assert!(held(now - 100).await.is_ok(), "two calls at once");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_only_ran_a_command_is_known() {
+        let who = "own:command-test";
+        let part = Part { who: who.into(), ..Part::default() };
+        act_in(part, Action::Key { keys: "a".into() }, |_| async { Ok(json!({})) }).await.unwrap();
+        assert!(as_step(who, false, true, async { up_to_date() }).await.is_ok());
     }
 
     #[test]

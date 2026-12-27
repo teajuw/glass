@@ -32,7 +32,7 @@ async function stopThere(machine, say) {
   stopping.add(mac); say({ t: 'stopping', on: true });
   await sleep(1500); // the picture's own line is quicker, and Glass then says that it has stopped
   for (let failed = 0; stopping.has(mac); ) {
-    try { await send(machine, { do: 'stop' }); break; } catch { const ms = retry(++failed); if (ms === null) return; await sleep(ms); }
+    try { await send(machine, { do: 'stop' }); break; } catch { await sleep(retry(++failed) ?? 30_000); }
   }
   stopping.delete(mac); say({ t: 'stopping', on: false });
 }
