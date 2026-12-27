@@ -11,10 +11,12 @@ const live = () => { if (!over) note(held ? 'You have control' : 'Live', true); 
 const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; if (on) canvas.focus(); };
 
 // What Claude is doing, whether it's stopped, and whether it needs a yes.
-let last: { text: string; at: number } | null = null, stopped = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [];
+let last: { text: string; at: number } | null = null, stopped = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [], locked = false, awake = 0;
 function tell() {
   stop.hidden = !video || over; stop.disabled = stopped; stop.textContent = stopped ? 'Stopped' : 'Stop';
   if (over) return;
+  $('awake').textContent = awake && !locked ? `Screen stays on until ${new Date(awake * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
+  $('locked').hidden = !locked;
   $('did').textContent = stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
   const a = asks[0]; $('ask').hidden = !a; if (!a) return;
   $('askTitle').textContent = a.kind === 'help' ? 'Claude needs your help' : 'Claude needs your yes'; $('askText').textContent = a.text;
@@ -60,6 +62,7 @@ function open(machine: string) {
       case 'mode': video = m.video; break;
       case 'hello': asks = m.asks; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped && !was && m.t === 'status') told(); break; }
       case 'asks': asks = m.asks; break;
+      case 'tick': locked = m.locked === true; awake = m.awake ?? 0; break;
       case 'did': last = { text: words(m.kind, m.detail), at: Date.now() }; break;
       case 'control': hold(m.on); live(); return;
       case 'trouble': note(m.why); return;
@@ -70,7 +73,7 @@ function open(machine: string) {
   };
   ws.onclose = (e) => {
     hold(false); if (over) return;
-    const end = (why: string) => { over = true; stop.hidden = $('did').hidden = $('ask').hidden = more.hidden = true; menu.hidden = true; note(why); };
+    const end = (why: string) => { over = true; stop.hidden = $('did').hidden = $('ask').hidden = $('locked').hidden = more.hidden = true; menu.hidden = true; note(why); };
     if (e.code === 4001) return end('Moved to the newer card below');
     if (e.code === 4000) return end('Ended. Ask Claude to show it again');
     if (++tries > 5) return end("Can't connect. Ask Claude to show it again");
@@ -98,7 +101,7 @@ const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-exp
 more.onclick = () => unfold(menu.hidden);
 document.addEventListener('click', (e) => { if (e.target !== more) unfold(false); });
 
-const app = new App({ name: 'my-mac-live', version: '0.2.0' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
+const app = new App({ name: 'my-mac-live', version: '0.3.0' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
 const fit = () => { const c: any = app.getHostContext(); document.body.classList.toggle('full', c?.displayMode === 'fullscreen'); big.hidden = c?.displayMode === 'fullscreen' || (c?.availableDisplayModes && !c.availableDisplayModes.includes('fullscreen')); };
 big.onclick = () => app.requestDisplayMode({ mode: 'fullscreen' }).catch(() => note("Claude can't make it bigger here", true));
 app.onhostcontextchanged = fit;

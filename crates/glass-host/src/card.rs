@@ -3,7 +3,8 @@
 //! `/agent/v1/live`; `glass live` pipes it to the card's own server, so the token stays here.
 //!
 //! GET streams parts: a 4-byte length (big-endian, of what follows it), a kind byte, then
-//! - kind 1: JSON. `hello`, `status`, `asks`, `did` (something the agent just did), `tick`
+//! - kind 1: JSON. `hello`, `status`, `asks`, `did` (something the agent just did), and
+//!   `tick` (whether the screen is locked, and until when it's kept on)
 //! - kind 2: video. A flags byte (1: keyframe, 2: HEVC), then the picture as the encoder
 //!   made it (Annex B). A reader that falls behind skips to the next keyframe.
 //!
@@ -78,6 +79,12 @@ fn asks() -> Vec<Value> {
     computer::asks().into_iter().filter(|a| a["kind"] != "consent").collect()
 }
 
+/// Whether the screen is locked, and until when it's kept on for a job.
+async fn screen() -> Value {
+    let locked = tokio::task::spawn_blocking(crate::unlock::locked).await.unwrap_or(false);
+    json!({ "t": "tick", "locked": locked, "awake": crate::awake::until() })
+}
+
 fn status() -> Value {
     json!({ "t": "status", "status": computer::status() })
 }
@@ -144,7 +151,7 @@ async fn watch(peer: Peer, headers: HeaderMap) -> Response<Body> {
                         // A still screen sends nothing by itself.
                         shared.video.request_keyframe(Some(0));
                     }
-                    say(json!({ "t": "tick" }))
+                    say(screen().await)
                 }
                 e = events.recv() => match e {
                     Ok(msg) => match heard(msg) {
@@ -192,6 +199,10 @@ enum Order {
     Stop,
     /// No to a question.
     No { id: u64 },
+    /// How things stand: stopped or paused, locked, kept awake.
+    State,
+    /// An agent asks to keep the screen on for a job. The owner says yes in Glass.
+    Awake { minutes: u32, #[serde(default)] why: String },
     /// The person has the computer: agents wait a few seconds after the last of these.
     Hold,
     Click { x: f32, y: f32, #[serde(default)] right: bool, #[serde(default)] double: bool },
@@ -225,19 +236,24 @@ fn input(order: &Order) -> Result<Vec<InputEvent>, String> {
     })
 }
 
-fn carry_out(order: Order) -> Result<(), String> {
+fn carry_out(order: Order) -> Result<Value, String> {
+    let done = json!({ "ok": true });
     match &order {
         Order::Stop => {
             computer::control("stop");
-            return Ok(());
+            return Ok(done);
         }
         Order::No { id } => {
             if !asks().iter().any(|a| a["id"].as_u64() == Some(*id)) {
                 return Err("That question was already answered.".into());
             }
             computer::answer_from(*id, computer::Answer { ok: false, note: None }, true);
-            return Ok(());
+            return Ok(done);
         }
+        Order::State => {
+            return Ok(json!({ "status": computer::status(), "locked": crate::unlock::locked(), "awake": crate::awake::until() }));
+        }
+        Order::Awake { minutes, why } => return crate::awake::request(*minutes, why),
         _ => {}
     }
     let shared = crate::server::shared().ok_or("Glass isn't ready")?;
@@ -254,12 +270,12 @@ fn carry_out(order: Order) -> Result<(), String> {
             let mut sink = shared.injector.lock().unwrap();
             events.into_iter().for_each(|e| sink.handle(e));
         }
-        return Ok(());
+        return Ok(done);
     }
     let events = input(&order)?;
     let mut sink = shared.injector.lock().unwrap();
     events.into_iter().for_each(|e| sink.handle(e));
-    Ok(())
+    Ok(done)
 }
 
 async fn order(peer: Peer, headers: HeaderMap, body: Bytes) -> Response<Body> {
@@ -271,7 +287,7 @@ async fn order(peer: Peer, headers: HeaderMap, body: Bytes) -> Response<Body> {
         Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
     };
     match tokio::task::spawn_blocking(move || carry_out(order)).await {
-        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err(e)) => (StatusCode::CONFLICT, Json(json!({ "error": e }))).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
     }
@@ -279,11 +295,27 @@ async fn order(peer: Peer, headers: HeaderMap, body: Bytes) -> Response<Body> {
 
 /// `glass live`: the stream on stdout, orders as JSON lines on stdin. Orders are answered in
 /// the stream, only when refused (`{"t":"refused","why":…}`). Ends when either side does.
-pub fn run(machine: Option<String>, url: Option<String>, token_file: Option<PathBuf>) -> Result<()> {
+/// With `order`, just that one order and its answer.
+pub fn run(machine: Option<String>, url: Option<String>, token_file: Option<PathBuf>, order: Option<&str>) -> Result<()> {
     use std::io::{BufRead, Read, Write};
     let (name, base, token, agent) = crate::mcp::reach(url, machine, token_file)?;
     let address = format!("{base}{PATH}");
     let auth = token.map(|t| format!("Bearer {t}")).unwrap_or_default();
+    if let Some(order) = order {
+        let order: Value = serde_json::from_str(order)?;
+        let resp = agent.post(&address).header("Authorization", &auth).send_json(&order).map_err(|e| anyhow!("can't reach Glass on {name}: {e}"))?;
+        let ok = resp.status().is_success();
+        // Before `state` and `awake`, a Glass with this route turned them away as unknown.
+        if matches!(resp.status().as_u16(), 400 | 404 | 405) {
+            bail!("Glass on {name} is too old for that; update it there");
+        }
+        let v: Value = resp.into_body().read_json().unwrap_or_default();
+        if !ok {
+            bail!("{}", v["error"].as_str().unwrap_or("Glass refused."));
+        }
+        println!("{v}");
+        return Ok(());
+    }
     let resp = agent.get(&address).header("Authorization", &auth).call().map_err(|e| anyhow!("can't reach Glass on {name}: {e}"))?;
     match resp.status().as_u16() {
         200 => {}
@@ -344,7 +376,7 @@ mod tests {
 
     #[test]
     fn the_card_cannot_say_yes_or_undo_a_stop() {
-        for o in [json!({ "do": "yes", "id": 1 }), json!({ "do": "allow" }), json!({ "do": "resume" }), json!({ "do": "no", "id": 1, "ok": true })] {
+        for o in [json!({ "do": "yes", "id": 1 }), json!({ "do": "allow" }), json!({ "do": "resume" }), json!({ "do": "awake_yes" }), json!({ "do": "no", "id": 1, "ok": true })] {
             match serde_json::from_value::<Order>(o) {
                 Err(_) | Ok(Order::No { .. }) => {}
                 Ok(o) => panic!("{o:?}"),

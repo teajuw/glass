@@ -11,13 +11,25 @@ export function find() {
   return bin;
 }
 
+const PERSON = 15_000, CLAUDE = 35 * 60_000; // Claude's can wait on a question to the person
+
+/**
+ * One `glass mcp`. As the `person`, what's done here isn't Claude's to be judged; otherwise
+ * it's Claude's own, and Glass's judge looks at each step.
+ */
 export class Glass {
+  constructor({ person = true, name = 'claude-card' } = {}) { this.person = person; this.name = name; }
+  /** Whether this Glass knows Claude's steps from the person's, so has the judge. Known once it has started. */
+  judges = false;
   #child; #waiting = new Map(); #id = 0; #ready; #starting = false;
 
-  /** As the person: what they do here isn't Claude's to be judged. An older Glass doesn't know `--by`, and exits. */
   async #start() {
     this.#starting = true;
-    try { await this.#run(['mcp', '--by', 'person']).catch(() => { this.#child?.kill(); return this.#run(['mcp']); }); } finally { this.#starting = false; }
+    // An older Glass doesn't know `--by`, and exits.
+    try {
+      if (!this.person) return await this.#run(['mcp']);
+      await this.#run(['mcp', '--by', 'person']).then(() => { this.judges = true; }, () => { this.#child?.kill(); return this.#run(['mcp']); });
+    } finally { this.#starting = false; }
   }
 
   #run(args) {
@@ -36,21 +48,25 @@ export class Glass {
       this.#waiting.clear();
     };
     child.on('error', gone); child.on('exit', gone); child.stdin.on('error', gone);
-    return this.#send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-card', version: '1' } });
+    return this.#send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: this.name, version: '1' } });
   }
 
   #send(method, params) {
     return new Promise((ok, no) => {
       const id = ++this.#id;
-      const timer = setTimeout(() => { this.#waiting.delete(id); no(new Error('Glass took too long to answer.')); }, 15_000);
+      const timer = setTimeout(() => { this.#waiting.delete(id); no(new Error('Glass took too long to answer.')); }, this.person ? PERSON : CLAUDE);
       this.#waiting.set(id, { ok, no, timer });
       this.#child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
   }
 
-  async tool(name, args) {
+  async ask(method, params) {
     await (this.#ready ??= this.#start().catch((e) => { this.#ready = null; throw e; }));
-    const r = await this.#send('tools/call', { name, arguments: args });
+    return this.#send(method, params);
+  }
+
+  async tool(name, args) {
+    const r = await this.ask('tools/call', { name, arguments: args });
     if (r.isError) throw new Error(r.content?.[0]?.text ?? 'Glass refused.');
     return r.content;
   }
