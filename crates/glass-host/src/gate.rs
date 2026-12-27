@@ -191,6 +191,20 @@ fn prepare() {
     }
 }
 
+/// With every object's keys in order: an agent may send the same step in another one, and on
+/// a Mac they stay as they were sent.
+fn sorted(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => {
+            let mut all: Vec<_> = o.iter().collect();
+            all.sort_by_key(|(k, _)| k.as_str());
+            Value::Object(all.into_iter().map(|(k, v)| (k.clone(), sorted(v))).collect())
+        }
+        Value::Array(a) => a.iter().map(sorted).collect(),
+        v => v.clone(),
+    }
+}
+
 /// The call without what doesn't change what it does.
 fn call_of(tool: &str, args: &Value) -> (Value, String) {
     let mut args = args.clone();
@@ -198,7 +212,7 @@ fn call_of(tool: &str, args: &Value) -> (Value, String) {
         o.remove("machine");
         o.remove("screenshot_after");
     }
-    let call = json!([tool, args]).to_string();
+    let call = json!([tool, sorted(&args)]).to_string();
     (args, call)
 }
 
@@ -443,6 +457,8 @@ mod tests {
     fn the_same_call_is_known_by_what_it_does() {
         let one = json!({"x": 1, "y": 2, "screenshot_after": true, "machine": "mini"});
         assert_eq!(call_of("click", &one).1, call_of("click", &json!({"y": 2, "x": 1})).1);
+        let nested = |step: &str| call_of("batch", &serde_json::from_str(&format!("{{\"steps\": [{step}]}}")).unwrap()).1;
+        assert_eq!(nested(r#"{"tool": "click", "x": 1}"#), nested(r#"{"x": 1, "tool": "click"}"#));
         assert_ne!(call_of("click", &one).1, call_of("click", &json!({"x": 1, "y": 3})).1);
         assert_ne!(call_of("click", &one).1, call_of("move_pointer", &one).1);
     }
