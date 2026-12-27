@@ -12,6 +12,7 @@ function join(html) {
 test('input becomes orders, and nothing else gets through', () => {
   assert.deepEqual(toOrder({ t: 'click', x: 1, y: 0, clicks: 2 }), { do: 'click', x: 1, y: 0, right: false, double: true });
   assert.deepEqual(toOrder({ t: 'key', key: 'S', cmd: true, shift: true }), { do: 'keys', keys: 'cmd+shift+s' });
+  for (const [key, name] of [['Delete', 'forwarddelete'], ['Backspace', 'backspace'], ['F5', 'f5'], [',', ','], ['\\', '\\'], ['ArrowUp', 'up']]) assert.deepEqual(toOrder({ t: 'key', key }), { do: 'keys', keys: name });
   for (const m of [null, 'x', { t: 'run_command', command: 'ls' }, { t: 'yes', id: 7 }, { do: 'stop' }, { t: 'key', key: 'q+cmd' }, { t: 'click', x: 'a', y: 0 }, { t: 'text', text: 'x'.repeat(501) }]) assert.equal(toOrder(m), null);
   assert.deepEqual(toCall(toOrder({ t: 'click', x: 1, y: 0 }), size), ['click', { x: 1279, y: 0, button: 'left', clicks: 1 }]);
   assert.deepEqual(toCall({ do: 'text', text: 'hi' }, size), ['type_text', { text: 'hi' }]);

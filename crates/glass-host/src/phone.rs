@@ -344,10 +344,12 @@ fn input(said: Said) -> Option<Order> {
         Said::Key { key, cmd, ctrl, alt, shift } => {
             let key = match key.as_str() {
                 "Enter" => "return".into(),
-                "Backspace" | "Tab" | "Escape" | "Delete" | "Home" | "End" | "PageUp" | "PageDown" => key.to_ascii_lowercase(),
+                "Delete" => "forwarddelete".into(),
+                "Backspace" | "Tab" | "Escape" | "Home" | "End" | "PageUp" | "PageDown" => key.to_ascii_lowercase(),
                 "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" => key["Arrow".len()..].to_ascii_lowercase(),
                 " " => "space".into(),
-                k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => k.to_ascii_lowercase(),
+                k if k.len() == 1 && (k.as_bytes()[0].is_ascii_alphanumeric() || "-=,./;'[]\\`".contains(k)) => k.to_ascii_lowercase(),
+                k if k.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=12).contains(&n)) => k.to_ascii_lowercase(),
                 _ => return None,
             };
             let held = [(cmd, "cmd"), (ctrl, "ctrl"), (alt, "alt"), (shift, "shift")];
@@ -482,6 +484,8 @@ async fn serve(ws: WebSocket, ticket: Ticket) {
         }
     };
     drop(watching);
+    // The stream lets go too, where there was one.
+    let _ = orders(Order::LetGo { feed }).await;
     if let Some(end) = end {
         let _ = bye.send(end).await;
         let _ = tokio::time::timeout(Duration::from_secs(2), sending).await;
@@ -538,6 +542,10 @@ mod tests {
         assert!(matches!(order(r#"{"t":"key","key":"ArrowLeft","cmd":true,"shift":true}"#), Some(Order::Keys { keys }) if keys == "cmd+shift+left"));
         assert!(matches!(order(r#"{"t":"click","x":0.5,"y":0.5,"button":"right","clicks":1}"#), Some(Order::Click { right: true, double: false, .. })));
         assert!(order(r#"{"t":"key","key":"é"}"#).is_none() && order(r#"{"t":"key","key":"F13"}"#).is_none());
+        for (key, name) in [("Delete", "forwarddelete"), ("Backspace", "backspace"), ("F5", "f5"), (",", ","), ("\\\\", "\\")] {
+            let Some(Order::Keys { keys }) = order(&format!(r#"{{"t":"key","key":"{key}"}}"#)) else { panic!("{key}") };
+            assert!(keys == name && crate::keys::combo(&keys).is_ok(), "{key}: {keys}");
+        }
         assert!(order(r#"{"t":"stop"}"#).is_none(), "handled before, held or not");
     }
 

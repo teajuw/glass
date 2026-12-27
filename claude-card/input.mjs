@@ -1,5 +1,5 @@
 // Turns what the person does on the card into orders for Glass. Anything else is ignored.
-const NAMED = { Enter: 'return', Backspace: 'backspace', Tab: 'tab', Escape: 'escape', Delete: 'delete', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', ' ': 'space' };
+const NAMED = { Enter: 'return', Backspace: 'backspace', Tab: 'tab', Escape: 'escape', Delete: 'forwarddelete', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', ' ': 'space' };
 const num = (v, max) => (Number.isFinite(v) ? Math.min(Math.max(v, 0), max) : null);
 
 export function toOrder(m) {
@@ -14,7 +14,7 @@ export function toOrder(m) {
   }
   if (m.t === 'text') return typeof m.text === 'string' && m.text && m.text.length <= 500 ? { do: 'text', text: m.text } : null;
   if (m.t === 'key') {
-    const key = NAMED[m.key] ?? (/^[a-z0-9]$/i.test(m.key ?? '') ? m.key.toLowerCase() : null); if (!key) return null;
+    const key = NAMED[m.key] ?? (/^([a-z0-9\-=,./;'[\]\\`]|F([1-9]|1[0-2]))$/i.test(m.key ?? '') ? m.key.toLowerCase() : null); if (!key) return null;
     return { do: 'keys', keys: [m.cmd && 'cmd', m.ctrl && 'ctrl', m.alt && 'alt', m.shift && 'shift', key].filter(Boolean).join('+') };
   }
   return null;
