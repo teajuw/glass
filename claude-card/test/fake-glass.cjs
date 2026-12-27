@@ -16,6 +16,8 @@ if (process.argv[2] === 'live') {
   rl.createInterface({ input: process.stdin }).on('line', (l) => { const o = JSON.parse(l); log(o); if (o.do === 'stop') tell({ t: 'status', status: { stopped: true, paused: false } }); if (o.do === 'no') tell({ t: 'asks', asks: [] }); }).on('close', () => process.exit(0));
   return;
 }
+if (process.argv.includes('--by') && process.env.FAKE_OLD) { console.error("error: unexpected argument '--by' found"); process.exit(2); }
+if (process.env.FAKE_ARGS) fs.appendFileSync(process.env.FAKE_ARGS, process.argv.slice(2).join(' ') + '\n');
 rl.createInterface({ input: process.stdin }).on('line', (l) => {
   const m = JSON.parse(l); if (m.method === 'initialize') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: {} }) + '\n');
   const { name, arguments: a } = m.params;
