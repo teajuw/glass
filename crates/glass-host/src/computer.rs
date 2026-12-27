@@ -164,6 +164,7 @@ pub fn control(op: &str) {
         let (status, fresh_hour) = next_status(s.status, op)?;
         s.status = status;
         if op == "stop" {
+            crate::gate::stopped();
             // Nobody's waiting on answers from an agent that's been stopped.
             // (Agents asking to be let in are a separate matter: they stay.)
             let ids: Vec<u64> = s.asks.iter().filter(|(_, a)| a.kind != "consent").map(|(id, _)| *id).collect();
@@ -232,8 +233,19 @@ pub fn answer_from(id: u64, mut answer: Answer, local: bool) {
             answer = Answer { ok: false, note: None };
         }
     }
+    if answer.ok && local && crate::gate::may_be_its_own(id) {
+        // Up again for a viewer that took it down, to be answered in a moment.
+        tracing::warn!("agent: a yes to {id} came right after an agent's own click: not taken");
+        for m in snapshot().into_iter().filter(|m| matches!(m, ServerMsg::AgentAsk { id: i, .. } if *i == id)) {
+            broadcast(m);
+        }
+        return;
+    }
     if let Some(ask) = with(|s| s.asks.remove(&id)) {
         info!("agent: question {id} answered ({})", if answer.ok { "yes/done" } else { "no" });
+        if ask.kind == "help" && answer.ok {
+            HANDED_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
+        }
         let _ = ask.reply.send(answer);
         broadcast(ServerMsg::AgentAnswered { id });
     }
@@ -262,6 +274,174 @@ fn human_busy() -> bool {
         || crate::grants::local_input_recent()
 }
 
+// ---- Looking again after a person used the computer ----
+//
+// An agent plans from what it last saw. Once a person has used the computer, that plan is about
+// a screen that's gone: what's left of it is refused, and the agent looks and plans again.
+
+/// When a person last acted other than from a viewer: at the computer itself, or through a card
+/// that only takes whole clicks (ms since the epoch).
+static ALSO_HUMAN_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// When a person last said they're done with what an agent asked them to do.
+static HANDED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A click or key of the person's own that came in as an action.
+fn also_human() {
+    ALSO_HUMAN_AT.fetch_max(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// When a person last used the computer, however they did.
+fn person_at() -> u64 {
+    if let Some(age) = crate::grants::local_input_age() {
+        ALSO_HUMAN_AT.fetch_max(epoch_ms().saturating_sub((age * 1000.0) as u64), std::sync::atomic::Ordering::Relaxed);
+    }
+    let at = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Relaxed);
+    at(&HUMAN_AT).max(at(&ALSO_HUMAN_AT))
+}
+
+/// What an action is part of.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Part {
+    /// The agent: its grant's id, or `own:` and its run of `glass mcp`. Not known: nothing is checked.
+    pub who: String,
+    /// Nothing in the same call acted before it.
+    pub first: bool,
+    /// One of several steps: the agent sees what they show only once they're all done.
+    pub batch: bool,
+    /// From one of Glass's own chats, where the person's yes to a step comes before this and may
+    /// be a click on this very computer.
+    pub chat: bool,
+    /// The agent looked or acted here before this, as far as whoever sends it knows.
+    pub before: bool,
+    /// When it was sent, by this computer's clock (ms since the epoch).
+    pub at: Option<u64>,
+}
+
+/// A step that took longer than this to get here was held up on the way: the agent has been told
+/// that there was no answer, and the screen may be another one by now.
+const TOO_LATE: Duration = Duration::from_secs(12);
+
+fn too_late(sent: Option<u64>, now: u64) -> bool {
+    sent.is_some_and(|at| now.saturating_sub(at) > TOO_LATE.as_millis() as u64)
+}
+
+/// Whether something made at `at` (seconds since the epoch) is from before Glass started: what an
+/// agent did before then isn't known here any more.
+pub(crate) fn before_start(at: u64) -> bool {
+    at < STARTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// When Glass started (seconds since the epoch).
+static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The step being taken: who takes it, and whether it needs no look first.
+#[derive(Clone)]
+struct Step {
+    who: String,
+    starts: bool,
+    /// See [`Part::before`].
+    before: bool,
+    /// When it got here (ms since the epoch), for an action.
+    came: Option<u64>,
+}
+
+tokio::task_local! {
+    static STEP: Option<Step>;
+}
+
+/// When each agent last looked at the screen, or acted (ms since the epoch).
+static SEEN: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+fn seen<R>(f: impl FnOnce(&mut HashMap<String, u64>) -> R) -> R {
+    let mut s = SEEN.lock().unwrap();
+    let map = s.get_or_insert_with(HashMap::new);
+    if map.len() > 200 {
+        let old = epoch_ms().saturating_sub(24 * 3600 * 1000);
+        map.retain(|_, at| *at > old);
+    }
+    f(map)
+}
+
+/// The agent knows the screen as it was at `at`.
+pub(crate) fn saw(who: &str, at: u64) {
+    seen(|s| {
+        let was = s.entry(who.into()).or_default();
+        *was = at.max(*was);
+    });
+}
+
+/// Whether an agent that last saw the screen at `seen` has to look before it goes on. A step
+/// that `starts` something of its own (opening an app) needn't, except after a handover.
+fn must_look(seen: Option<u64>, person: u64, handed: u64, starts: bool) -> bool {
+    // One that hasn't done anything yet has no old plan.
+    seen.is_some_and(|seen| handed > seen || (person > seen && !starts))
+}
+
+const RESTARTED: &str = "Glass restarted since you last looked, so this didn't run, and what you planned may be out of date. \
+Look (screenshot or snapshot), then go on from what's there now. Don't repeat what's already done.";
+
+const LOOK_AGAIN: &str = "The person used the computer since you last looked, so this didn't run. What you planned was for the screen as it was. \
+Look (screenshot or snapshot), then go on from what's there now, toward what they asked for. Don't repeat what's already done, or undo what they did.";
+
+/// Refuses a step planned before a person used the computer.
+fn up_to_date() -> Result<(), Refused> {
+    let Ok(Some(step)) = STEP.try_with(Clone::clone) else { return Ok(()) };
+    let known = seen(|s| s.get(&step.who).copied());
+    if known.is_none() && step.before && !step.starts {
+        return Err(Refused(RESTARTED.into()));
+    }
+    // Held here for long, while its agent gave up on it and went on.
+    if too_late(step.came, epoch_ms()) && known > step.came {
+        return Err(Refused("You did something else since you sent this, so it didn't run.".into()));
+    }
+    let (person, handed) = (person_at(), HANDED_AT.load(std::sync::atomic::Ordering::Relaxed));
+    if must_look(known, person, handed, step.starts) {
+        return Err(Refused(LOOK_AGAIN.into()));
+    }
+    saw(&step.who, epoch_ms());
+    Ok(())
+}
+
+/// Runs `f` as a step of `who`'s.
+pub(crate) async fn as_step<T>(who: &str, starts: bool, before: bool, f: impl Future<Output = T>) -> T {
+    STEP.scope(Some(Step { who: who.into(), starts, before, came: None }), f).await
+}
+
+/// [`may_act`] for a step the person said yes to: they may have used this computer to say so, and
+/// what the step acts on is compared with what they saw.
+pub(crate) async fn may_act_on_a_yes() -> Result<(), Refused> {
+    STEP.scope(None, may_act(false)).await
+}
+
+/// Runs an action as `part` of what an agent does, and notes that it looked.
+pub(crate) async fn act_in<F: Future<Output = Result<Value, Refused>>>(part: Part, action: Action, run: impl FnOnce(Action) -> F) -> Result<Value, Refused> {
+    if part.who.is_empty() {
+        return run(action).await;
+    }
+    let at = epoch_ms();
+    let touches = action.touches();
+    if touches && too_late(part.at, at) {
+        return Err(Refused("This took too long to get here, so it didn't run. Look at the screen, then go on from there.".into()));
+    }
+    let looks = matches!(action, Action::Screenshot { .. } | Action::Snapshot { .. }) && !part.batch;
+    // Asked for help before anything else, it still has to look after it.
+    if !action.touches() && !part.before {
+        seen(|s| *s.entry(part.who.clone()).or_insert(at));
+    }
+    let starts = part.first && (part.chat || matches!(action, Action::Open { .. }));
+    let step = Step { who: part.who.clone(), starts, before: part.before, came: Some(at) };
+    let result = STEP.scope(Some(step), run(action)).await;
+    if looks && result.is_ok() {
+        saw(&part.who, at);
+    }
+    // A command, say, which needs no look first: from here on, what this agent does is known.
+    if touches && !part.before && result.is_ok() {
+        seen(|s| *s.entry(part.who.clone()).or_insert(at));
+    }
+    result
+}
+
 /// How long an agent from another device waits while paused or while the person uses the
 /// computer, before it's told to try again (its request can't stay open for long).
 const AGENT_HOLD: Duration = Duration::from_secs(20);
@@ -285,7 +465,7 @@ pub(crate) async fn may_act(look: bool) -> Result<(), Refused> {
         crate::grants::check_live().map_err(Refused)?;
         let busy = !look && human_busy();
         if !status.paused && !busy {
-            return Ok(());
+            return if look { Ok(()) } else { up_to_date() };
         }
         if busy && !said {
             said = true;
@@ -323,6 +503,11 @@ async fn display(id: Option<u32>) -> Result<DisplayInfo, Refused> {
     }
 }
 
+/// The main display's id.
+pub(crate) async fn main_display() -> Result<u32, Refused> {
+    Ok(display(None).await?.id)
+}
+
 /// The size of this agent's last screenshot of `d` (or of a default-sized one).
 fn shot_size(d: &DisplayInfo) -> (u32, u32) {
     with(|s| s.sizes.get(&(asker(), d.id)).copied()).unwrap_or_else(|| {
@@ -345,6 +530,13 @@ pub(crate) async fn locate(x: f64, y: f64) -> Option<(u32, f64, f64, f32, f32)> 
     let (w, h) = shot_size(d);
     let (nx, ny) = ((x - d.x) / d.points_width.max(1.0), (y - d.y) / d.points_height.max(1.0));
     Some((d.id, nx * w as f64, ny * h as f64, nx as f32, ny as f32))
+}
+
+/// A point in the pixels of the latest screenshot of display `id`, as a global point.
+pub(crate) async fn global(id: Option<u32>, x: f64, y: f64) -> Option<(f64, f64)> {
+    let d = display(id).await.ok()?;
+    let (nx, ny) = normalize(&d, x, y);
+    Some((d.x + nx as f64 * d.points_width, d.y + ny as f64 * d.points_height))
 }
 
 /// How many displays there are (0 when that can't be told).
@@ -830,7 +1022,7 @@ pub async fn ask_owner(kind: &'static str, text: &str, choices: Option<Vec<Strin
 }
 
 /// The answer, or `None` (and the question taken down) after `wait`.
-async fn collect(id: u64, rx: oneshot::Receiver<Answer>, wait: Duration) -> Option<Answer> {
+pub(crate) async fn collect(id: u64, rx: oneshot::Receiver<Answer>, wait: Duration) -> Option<Answer> {
     match tokio::time::timeout(wait, rx).await {
         Ok(Ok(a)) => Some(a),
         _ => {
@@ -842,14 +1034,15 @@ async fn collect(id: u64, rx: oneshot::Receiver<Answer>, wait: Duration) -> Opti
 }
 
 /// Puts a question up for the owner: viewers, the Glass app, a notification.
-fn post_ask(kind: &'static str, text: &str, choices: Option<Vec<String>>) -> (u64, oneshot::Receiver<Answer>) {
+pub(crate) fn post_ask(kind: &'static str, text: &str, choices: Option<Vec<String>>) -> (u64, oneshot::Receiver<Answer>) {
     let (tx, rx) = oneshot::channel();
     let id = with(|s| {
         let id = new_ask_id();
         s.asks.insert(id, Ask { kind, text: text.to_string(), choices: choices.clone(), reply: tx });
         id
     });
-    info!("agent: asks ({kind}) {text:?}");
+    // What an agent is about to type may be in it: not for the log.
+    info!("agent: asks ({kind}), {} characters", text.chars().count());
     crate::testmode::record("agent", json!({ "ask": kind, "text": text, "choices": choices }));
     broadcast(ServerMsg::AgentAsk { id, kind, text: text.to_string(), choices });
     let title = match kind {
@@ -904,11 +1097,18 @@ pub async fn act_as(grant: &crate::grants::Grant, action: Action, charge: bool) 
         }
     }
     AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
+    let touches = action.touches();
+    if touches {
+        crate::gate::acted();
+    }
     let detail = action.audit_detail();
     // The app in front when it acted (after, a click may have switched apps).
     let app = crate::grants::frontmost_app();
     let actor = crate::grants::Actor::Agent(grant.clone());
     let result = crate::grants::ACTOR.scope(actor, act(action)).await;
+    if touches {
+        crate::gate::acted();
+    }
     AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
     match &result {
         Ok(_) => crate::grants::audit(grant, name, &detail, app.as_deref(), true),
@@ -920,10 +1120,12 @@ pub async fn act_as(grant: &crate::grants::Grant, action: Action, charge: bool) 
 // ---- HTTP ----
 
 pub fn routes() -> axum::Router {
+    let _ = STARTED.compare_exchange(0, epoch_ms() / 1000, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
     axum::Router::new()
         .route("/agent/v1/displays", get(http_displays))
         .route("/agent/v1/status", get(http_status))
         .route("/agent/v1/act", post(http_act))
+        .route("/agent/v1/review", post(http_review))
 }
 
 type Peer = ConnectInfo<SocketAddr>;
@@ -1025,6 +1227,11 @@ pub enum Action {
 }
 
 impl Action {
+    /// Whether it may click or type (asking the person something doesn't).
+    fn touches(&self) -> bool {
+        !self.describe().1 && !matches!(self, Action::RequestHelp { .. } | Action::Confirm { .. } | Action::CheckAnswer { .. })
+    }
+
     /// Its name, and whether it only looks.
     pub fn describe(&self) -> (&'static str, bool) {
         match self {
@@ -1101,13 +1308,28 @@ pub async fn act(action: Action) -> Result<Value, Refused> {
         }
         if opening {
             // An app takes a moment to come to the front.
-            tokio::time::sleep(Duration::from_millis(700)).await;
+            come_to_front(v["bundle"].as_str()).await;
         }
         if let (Some(now), Some(o)) = (crate::elements::now().await, v.as_object_mut()) {
             o.insert("now".into(), json!(now));
         }
     }
     Ok(v)
+}
+
+/// Waits until app `bundle` has the keyboard, so that keys that follow reach it. Where which
+/// app that should be isn't known, a moment.
+async fn come_to_front(bundle: Option<&str>) {
+    let Some(bundle) = bundle else { return tokio::time::sleep(Duration::from_millis(700)).await };
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        let front = tokio::task::spawn_blocking(|| crate::grants::target_app(crate::grants::Target::Keys)).await.ok().flatten();
+        if front.as_deref() == Some(bundle) {
+            // In front, it still finishes starting: its menus take shortcuts a moment later.
+            return tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
 }
 
 async fn run(action: Action) -> Result<Value, Refused> {
@@ -1183,6 +1405,17 @@ async fn run(action: Action) -> Result<Value, Refused> {
     }
 }
 
+/// Whether a call from `glass mcp` may run, asked before it does (`gate`).
+async fn http_review(peer: Peer, headers: HeaderMap, body: axum::body::Bytes) -> Response<Body> {
+    if let Some(r) = owner(&peer, &headers).await {
+        return r;
+    }
+    if let Some(r) = crate::origin::require_json(&headers) {
+        return r;
+    }
+    reply(crate::gate::review_own(&serde_json::from_slice(&body).unwrap_or_default()).await)
+}
+
 async fn http_act(peer: Peer, headers: HeaderMap, body: axum::body::Bytes) -> Response<Body> {
     if let Some(r) = owner(&peer, &headers).await {
         return r;
@@ -1191,11 +1424,28 @@ async fn http_act(peer: Peer, headers: HeaderMap, body: axum::body::Bytes) -> Re
     if let Some(r) = crate::origin::require_json(&headers) {
         return r;
     }
+    let from = serde_json::from_slice::<Value>(&body).map(|v| v["from"].clone()).unwrap_or_default();
     match serde_json::from_slice::<Action>(&body) {
         Ok(action) => {
             // An agent on the owner's own tools can reach this computer's screen too.
             AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
-            let result = act(action).await;
+            let touches = action.touches();
+            if touches {
+                crate::gate::acted();
+            }
+            let result = if from["by"] == "person" {
+                let result = act(action).await;
+                if touches {
+                    also_human();
+                }
+                result
+            } else {
+                // From an older `glass mcp`, who it is isn't known.
+                act_in(serde_json::from_value(from).unwrap_or_default(), action, act).await
+            };
+            if touches {
+                crate::gate::acted();
+            }
             AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
             reply(result)
         }
@@ -1281,6 +1531,76 @@ mod tests {
         // A grant the store has never heard of, as one revoked and dropped would be.
         let actor = crate::grants::Actor::Agent(crate::grants::Grant::for_test(None));
         assert!(crate::grants::ACTOR.scope(actor, may_act(true)).await.is_err());
+    }
+
+    #[test]
+    fn a_plan_from_before_the_person_used_the_computer_is_off() {
+        // Looked at 10; the person used the computer at 5, then at 20.
+        assert!(!must_look(Some(10), 5, 0, false));
+        assert!(must_look(Some(10), 20, 0, false));
+        assert!(!must_look(Some(10), 20, 0, true), "opening something needs no look");
+        assert!(must_look(Some(10), 0, 20, true), "after a handover it does");
+        assert!(!must_look(Some(30), 20, 20, false), "looked since");
+        assert!(!must_look(None, 20, 20, false), "nothing planned yet");
+    }
+
+    #[tokio::test]
+    async fn looking_brings_an_agent_up_to_date_but_not_from_inside_a_batch() {
+        let who = "own:up-to-date-test";
+        let step = |starts| as_step(who, starts, false, async { up_to_date() });
+        assert!(step(false).await.is_ok(), "its first");
+        seen(|s| s.insert(who.into(), 1));
+        also_human();
+        assert!(step(false).await.is_err());
+        assert!(step(false).await.is_err(), "being refused isn't looking");
+        let look = |batch| act_in(Part { who: who.into(), batch, ..Part::default() }, Action::Snapshot { app: None, all_windows: false, max_lines: None, find: None }, |_| async { Ok(json!({})) });
+        look(true).await.unwrap();
+        assert!(step(false).await.is_err());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        look(false).await.unwrap();
+        assert!(step(false).await.is_ok());
+        // An older `glass mcp` doesn't say who it is.
+        assert!(act_in(Part::default(), Action::Apps, |_| async { up_to_date().map(|()| json!({})) }).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn what_was_planned_before_a_restart_is_off() {
+        let who = "own:restart-test";
+        let step = |starts| as_step(who, starts, true, async { up_to_date() });
+        assert!(step(false).await.is_err(), "it acted here before, and nothing is known of it");
+        let part = Part { who: who.into(), before: true, ..Part::default() };
+        act_in(part.clone(), Action::Apps, |_| async { Ok(json!({})) }).await.unwrap();
+        assert!(step(false).await.is_err(), "that isn't looking at the screen");
+        act_in(part, Action::Screenshot { display: None, max_width: None, max_height: None, marks: false }, |_| async { Ok(json!({})) }).await.unwrap();
+        assert!(step(false).await.is_ok());
+        assert!(as_step("own:restart-test-2", true, true, async { up_to_date() }).await.is_ok(), "opening something needs no look");
+    }
+
+    #[tokio::test]
+    async fn a_step_its_agent_gave_up_on_stays_undone() {
+        let who = "own:gave-up-test";
+        let held = |came| STEP.scope(Some(Step { who: who.into(), starts: false, before: false, came: Some(came) }), async { up_to_date() });
+        let now = epoch_ms();
+        saw(who, now - 30_000);
+        assert!(held(now - 25_000).await.is_ok(), "waited while paused, and nothing else happened");
+        saw(who, now);
+        assert!(held(now - 25_000).await.is_err());
+        assert!(held(now - 100).await.is_ok(), "two calls at once");
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_only_ran_a_command_is_known() {
+        let who = "own:command-test";
+        let part = Part { who: who.into(), ..Part::default() };
+        act_in(part, Action::Key { keys: "a".into() }, |_| async { Ok(json!({})) }).await.unwrap();
+        assert!(as_step(who, false, true, async { up_to_date() }).await.is_ok());
+    }
+
+    #[test]
+    fn a_step_held_up_on_the_way_is_too_late() {
+        assert!(!too_late(None, 1_000_000) && !too_late(Some(995_000), 1_000_000));
+        assert!(too_late(Some(980_000), 1_000_000));
+        assert!(!too_late(Some(1_000_500), 1_000_000), "clocks differ a little");
     }
 
     #[test]

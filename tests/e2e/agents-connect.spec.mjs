@@ -207,7 +207,7 @@ it('on an owner device it is one tap; a view-only agent can look but not touch, 
     expect(t.body.scope).toBe('computer:view');
 
     const names = (await mcp(host, t.body.access_token, 'tools/list')).body.result.tools.map((x) => x.name);
-    expect(names.sort()).toEqual(['list_apps', 'list_displays', 'record', 'screenshot', 'snapshot', 'wait_for_change']);
+    expect(names.sort()).toEqual(['card_order', 'card_picture', 'card_ticket', 'list_apps', 'list_displays', 'record', 'screenshot', 'show_my_mac', 'snapshot', 'wait_for_change']);
     // Asking to touch: step-up, the MCP way.
     const click = await mcp(host, t.body.access_token, 'tools/call', { name: 'click', arguments: { x: 1, y: 1 } });
     expect(click.status).toBe(403);
@@ -222,6 +222,11 @@ it('on an owner device it is one tap; a view-only agent can look but not touch, 
     const refused = await mcp(host, t2.body.access_token, 'tools/call', { name: 'click', arguments: { x: 1, y: 1 } });
     expect(refused.body.result.isError).toBe(true);
     expect(refused.body.result.content[0].text).toContain('protected');
+    // The live card's pictures go through the chat, so they stop there too.
+    const shown = await mcp(host, t2.body.access_token, 'tools/call', { name: 'show_my_mac', arguments: {} });
+    const seen = await mcp(host, t2.body.access_token, 'tools/call', { name: 'card_picture', arguments: { card: shown.body.result.structuredContent.card } });
+    expect(seen.body.result.structuredContent.jpeg).toBeUndefined();
+    expect(seen.body.result.structuredContent.why).toContain("agents don't see it");
 
     // Revoking (Vercel's revoke button sends just the access token) ends the whole grant.
     await fetch(`${host.base}/oauth/revoke`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: t2.body.access_token, client_id: client.client_id }) });

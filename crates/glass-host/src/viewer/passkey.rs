@@ -115,7 +115,13 @@ pub async fn confirm(reason: String) -> Result<bool> {
     Ok(true)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
+/// No prompt on an iPhone yet, so no signing unasked either.
+#[cfg(target_os = "ios")]
+pub async fn confirm(_: String) -> Result<bool> {
+    bail!("this app can't use links with a passkey yet")
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios", windows)))]
 pub async fn confirm(_: String) -> Result<bool> {
     Ok(false)
 }

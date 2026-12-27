@@ -94,6 +94,10 @@ impl Rules {
         if crate::oauth::any_origin(path) {
             return None;
         }
+        // The live card runs on Claude's own page: phone.rs checks which, and its ticket.
+        if path == crate::phone::PATH {
+            return None;
+        }
         let lower = origin.to_ascii_lowercase();
         if self.origin_listed(&lower) {
             return None;

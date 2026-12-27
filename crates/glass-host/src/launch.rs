@@ -13,11 +13,13 @@ pub async fn open(app: Option<String>, url: Option<String>) -> Result<Value, Ref
         crate::grants::Actor::Agent(g) => Some(g),
         crate::grants::Actor::Owner => None,
     };
+    let mut opened = None;
     let (what, args) = match (app.as_deref().map(str::trim).filter(|a| !a.is_empty()), url.as_deref().map(str::trim).filter(|u| !u.is_empty())) {
         (Some(_), Some(_)) => return Err(Refused("give app or url, not both".into())),
         (None, None) => return Err(Refused("say which app or url to open".into())),
         (Some(app), None) => {
             let bundle = resolve(app).await;
+            opened = bundle.clone();
             if let Some(g) = &agent {
                 let bundle = bundle.as_deref().ok_or_else(|| Refused(format!("no app called {app:?} on this computer")))?;
                 allowed(g, bundle)?;
@@ -43,7 +45,7 @@ pub async fn open(app: Option<String>, url: Option<String>) -> Result<Value, Ref
     };
     run(args).await?;
     crate::computer::announce("open", what.clone(), None);
-    Ok(json!({ "text": format!("Opened {what}.") }))
+    Ok(json!({ "text": format!("Opened {what}."), "bundle": opened }))
 }
 
 /// The apps running here (those with a Dock icon): name, bundle id, how many windows, and
@@ -212,19 +214,33 @@ fn bundle_id(app: &std::path::Path) -> Option<String> {
     (out.status.success() && !id.is_empty()).then_some(id)
 }
 
+/// The bundle id of an app by name, or of the browser without one. Blocks.
+pub(crate) fn bundle_for(app: Option<&str>) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return match app {
+        Some(app) => find_bundle(app),
+        None => browser(),
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
 /// The app web pages open in.
 #[cfg(target_os = "macos")]
 async fn default_browser() -> Option<String> {
-    tokio::task::spawn_blocking(|| {
-        use objc2_app_kit::NSWorkspace;
-        use objc2_foundation::{NSString, NSURL};
-        let url = NSURL::URLWithString(&NSString::from_str("https://example.com"))?;
-        let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
-        bundle_id(std::path::Path::new(&app.path()?.to_string()))
-    })
-    .await
-    .ok()
-    .flatten()
+    tokio::task::spawn_blocking(browser).await.ok().flatten()
+}
+
+#[cfg(target_os = "macos")]
+fn browser() -> Option<String> {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    let url = NSURL::URLWithString(&NSString::from_str("https://example.com"))?;
+    let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
+    bundle_id(std::path::Path::new(&app.path()?.to_string()))
 }
 
 #[cfg(not(target_os = "macos"))]

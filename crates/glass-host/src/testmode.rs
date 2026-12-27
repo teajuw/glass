@@ -565,6 +565,17 @@ fn marker_bits(frame: u64, ms: u64) -> u64 {
     frame | (ms << 16) | (check << 40)
 }
 
+/// `GLASS_TEST_PAGE`: a PNG (8-bit colour, the display's size) to show instead of the drawn lines,
+/// which repeat so much that they pack far smaller than a real screen does.
+fn page_from(file: &str, width: usize, height: usize) -> Vec<u8> {
+    let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file).expect("GLASS_TEST_PAGE"))).read_info().expect("a PNG");
+    let mut rgb = vec![0; reader.output_buffer_size()];
+    let is = reader.next_frame(&mut rgb).expect("a PNG");
+    let samples = is.color_type.samples();
+    assert!((is.width as usize, is.height as usize) == (width, height) && samples >= 3, "GLASS_TEST_PAGE has another size or format");
+    rgb.chunks_exact(samples).flat_map(|p| [p[2], p[1], p[0], 255]).collect()
+}
+
 /// A page of text-like lines, `pages` screens tall (built once per size).
 fn page_texture(width: usize, height: usize) -> Arc<Vec<u8>> {
     type Cache = Mutex<Option<((usize, usize), Arc<Vec<u8>>)>>;
@@ -577,7 +588,12 @@ fn page_texture(width: usize, height: usize) -> Arc<Vec<u8>> {
     }
     let rows = height * 4;
     let mut tex = vec![0u8; width * rows * 4];
+    let given = std::env::var("GLASS_TEST_PAGE").ok().map(|f| page_from(&f, width, height));
     for y in 0..rows {
+        if let Some(page) = &given {
+            tex[y * width * 4..][..width * 4].copy_from_slice(&page[y % height * width * 4..][..width * 4]);
+            continue;
+        }
         let (line, in_line) = (y / 24, y % 24);
         let len = 40 + (line * 7919) % width.saturating_sub(200).max(1);
         for x in 0..width {
@@ -941,6 +957,8 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
             "/test/drop",
             post(|Query(q): Query<DropQuery>| async move { DROP_FRAMES.store(q.frames, Ordering::Relaxed) }),
         )
+        // The clock in the bench marker, for a reader without Glass's own clock sync (bench/card.mjs).
+        .route("/test/clock", get(|| async { Json(serde_json::json!({"us": now_us()})) }))
         .route("/test/updates", get(|| async { Json(serde_json::json!({"count": UPDATES.load(Ordering::Relaxed)})) }))
         .route("/test/fit", get(|| async { Json(serde_json::json!({"requests": *FITS.lock().unwrap()})) }))
         .route("/test/bitrate", get(|| async { Json(serde_json::json!({
