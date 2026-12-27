@@ -170,7 +170,7 @@ const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-exp
 more.onclick = () => unfold(menu.hidden);
 document.addEventListener('click', (e) => { if (e.target !== more) unfold(false); });
 
-const app = new App({ name: 'my-mac-live', version: '0.3.1' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
+const app = new App({ name: 'my-mac-live', version: '0.3.2' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
 const fit = () => { const c: any = app.getHostContext(); document.body.classList.toggle('full', c?.displayMode === 'fullscreen'); big.hidden = c?.displayMode === 'fullscreen' || (c?.availableDisplayModes && !c.availableDisplayModes.includes('fullscreen')); };
 big.onclick = () => app.requestDisplayMode({ mode: 'fullscreen' }).catch(() => note("Claude can't make it bigger here", true));
 app.onhostcontextchanged = fit;
