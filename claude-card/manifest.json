@@ -2,8 +2,8 @@
   "manifest_version": "0.3",
   "name": "my-mac-live",
   "display_name": "My Mac live",
-  "version": "0.1.0",
-  "description": "Watch and take over a Mac running Glass, inside a Claude chat. Nothing goes online: it works only in Claude Desktop on this computer.",
+  "version": "0.2.0",
+  "description": "Watch Claude use a Mac running Glass, inside the chat, and stop it with one button. Nothing goes online: it works only in Claude Desktop on this computer.",
   "author": { "name": "teajuw" },
   "server": { "type": "node", "entry_point": "server.mjs", "mcp_config": { "command": "node", "args": ["${__dirname}/server.mjs"] } },
   "tools": [

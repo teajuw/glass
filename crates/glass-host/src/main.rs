@@ -13,6 +13,7 @@ mod approval;
 mod chats;
 mod browse;
 mod camera;
+mod card;
 mod clips;
 mod codec;
 mod connlog;
@@ -261,6 +262,17 @@ enum Command {
         id: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    /// The live card in a Claude chat runs this: the screen as a stream (crate::card).
+    #[command(hide = true)]
+    Live {
+        /// Another computer running Glass, by its name in Glass.
+        #[arg(long)]
+        machine: Option<String>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        token_file: Option<PathBuf>,
     },
     /// Restart the background service (viewers reconnect by themselves).
     Restart,
@@ -1157,6 +1169,7 @@ async fn async_main(args: Args) -> Result<()> {
         Some(Command::Feedback { message }) => send_feedback(&message.join(" ")),
         Some(Command::Mcp { machine, url, token_file }) => mcp::run(url.clone(), machine.clone(), token_file.clone()),
         Some(Command::Agents { action, id, json }) => grants::cli(action, id.as_deref(), *json),
+        Some(Command::Live { machine, url, token_file }) => card::run(machine.clone(), url.clone(), token_file.clone()),
         Some(Command::Update) => update::run_cli(),
         Some(Command::Link { list: true, json, .. }) => list_passes(*json),
         Some(Command::Link { agent: true, json, .. }) => print_agent_link(*json),

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import readline from 'node:readline';
 
-function find() {
+export function find() {
   const places = [process.env.GLASS_BIN, `${os.homedir()}/.glass/bin/glass`, '/opt/homebrew/bin/glass', '/usr/local/bin/glass'];
   const bin = places.find((p) => p && fs.existsSync(p));
   if (!bin) throw new Error('Glass is not installed on this computer.');

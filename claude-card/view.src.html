@@ -1,14 +1,19 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
-:root{color-scheme:light dark}*{box-sizing:border-box}html,body{margin:0;height:100%}body{font:14px/1.4 var(--font-sans,system-ui);color:var(--color-text-primary,CanvasText)}
-.card{display:flex;flex-direction:column;border:1px solid var(--color-border-secondary,#8885);border-radius:12px;overflow:hidden;background:var(--color-background-primary,Canvas)}
+:root{color-scheme:light dark;--quiet:var(--color-text-secondary,#777);--soft:var(--color-background-secondary,#8882);--mark:#c15f3c}*{box-sizing:border-box}[hidden]{display:none!important}html,body{margin:0;height:100%}body{font:14px/1.4 var(--font-sans,system-ui);color:var(--color-text-primary,CanvasText)}
+.card{position:relative;display:flex;flex-direction:column;border:1px solid var(--color-border-secondary,#8885);border-radius:12px;overflow:hidden;background:var(--color-background-primary,Canvas)}
 .full .card{height:100%;border:0;border-radius:0}
-.bar{display:flex;align-items:center;gap:8px;padding:10px 12px;min-width:0}.dot{flex:none;width:9px;height:9px;border-radius:50%;background:#999}.dot.on{background:#22a045}
-#name{white-space:nowrap}#note{color:var(--color-text-secondary,#777);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 14px;min-width:0}.dot{flex:none;width:9px;height:9px;border-radius:50%;background:#999}.dot.on{background:#22a045}
+#name{white-space:nowrap}#note,#did{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#note{flex:1;color:var(--quiet)}#did{flex:none;padding:0 14px 10px}
 .stage{background:#111;display:flex;align-items:center;justify-content:center;min-height:0;flex:1}
 canvas{display:block;width:100%;outline:none}.full canvas{width:auto;height:auto;max-width:100%;max-height:100%}
-.held canvas{cursor:crosshair;touch-action:none}.held .stage{box-shadow:inset 0 0 0 3px #c15f3c}
-.end{justify-content:flex-end}button{font:inherit;min-height:44px;padding:0 18px;border-radius:22px;border:0;background:var(--color-background-secondary,#8882);color:inherit;cursor:pointer}.held #ctl{background:#c15f3c;color:#fff}button:focus-visible{outline:2px solid #4682d5;outline-offset:2px}
-</style></head><body><div class="card"><div class="bar"><span class="dot" id="dot"></span><b id="name">Your Mac</b><span id="note" role="status">Connecting</span></div>
-<div class="stage"><canvas id="c" width="1280" height="800" tabindex="0" aria-label="Live picture of the Mac"></canvas></div>
-<div class="bar end"><button id="big">Bigger</button><button id="ctl">Take control</button></div></div>
+.held canvas{cursor:crosshair;touch-action:none}.held canvas{outline:3px solid var(--mark);outline-offset:-3px}
+button{font:inherit;min-height:44px;padding:0 18px;border-radius:22px;border:0;background:var(--soft);color:inherit;cursor:pointer;white-space:nowrap}button:focus-visible{outline:2px solid #4682d5;outline-offset:2px}
+#stop{background:#b3261e;color:#fff;font-weight:600}#stop:disabled{background:var(--soft);color:var(--quiet);cursor:default}
+#more{background:none;padding:0;width:44px;font-size:20px}#menu{position:absolute;right:8px;top:52px;z-index:2;display:flex;flex-direction:column;padding:6px;border-radius:14px;background:var(--color-background-primary,Canvas);border:1px solid var(--color-border-secondary,#8885);box-shadow:0 6px 24px #0004}#menu button{background:none;text-align:left}#menu button:hover{background:var(--soft)}
+#ask{display:flex;align-items:center;gap:12px;padding:10px 8px 10px 14px;border-left:4px solid #d9a200;background:var(--soft)}#ask div{flex:1;min-width:0}#askText{max-height:6em;overflow:auto;overflow-wrap:anywhere}#askHow{color:var(--quiet)}
+</style></head><body><div class="card"><div class="bar"><span class="dot" id="dot"></span><b id="name">Your Mac</b><span id="note" role="status">Connecting</span><button id="back" hidden>Give back</button><button id="stop" hidden>Stop</button><button id="more" aria-label="More" aria-expanded="false">⋯</button></div>
+<div id="menu" hidden><button id="big">Bigger</button><button id="ctl" hidden>Take control</button></div>
+<div id="did">Claude hasn't done anything yet</div>
+<div id="ask" hidden role="alert"><div><b id="askTitle"></b><div id="askText"></div><div id="askHow"></div></div><button id="no"></button></div>
+<div class="stage"><canvas id="c" width="1280" height="800" tabindex="-1" aria-label="Live picture of the Mac"></canvas></div></div>
 <script type="module">const LIVE='__LIVE__';/*JS*/</script></body></html>
