@@ -128,6 +128,10 @@ fn let_go(feed: u32) {
     drop(hand);
     HAND_MOVED.notify_waiters();
     let pressed = std::mem::take(&mut *PRESSED.lock().unwrap());
+    if pressed.contains(&true) {
+        // Letting go is a click too, and one here can't be told from an agent's.
+        crate::gate::acted();
+    }
     if let Some(shared) = crate::server::shared() {
         let mut sink = shared.injector.lock().unwrap();
         (0..3u8).filter(|&b| pressed[b as usize]).for_each(|button| sink.handle(InputEvent::MouseUp { button }));

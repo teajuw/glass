@@ -190,7 +190,7 @@ impl Session {
         }
         if let Some(exe) = &self.glass {
             // Under this name it stands in for an entry of your own, so the tools aren't there twice.
-            params["config"] = json!({format!("mcp_servers.{GLASS_SERVER}"): {"command": exe, "args": ["mcp"]}});
+            params["config"] = json!({format!("mcp_servers.{GLASS_SERVER}"): {"command": exe, "args": ["mcp", "--by", "chat"]}});
         }
         self.changed = false;
         match &self.resume {
@@ -905,7 +905,7 @@ mod tests {
         assert_eq!(next[0]["method"], "initialized");
         let p = &next[1]["params"];
         assert_eq!((p["approvalPolicy"].as_str(), p["sandbox"].as_str()), (Some("untrusted"), Some("workspace-write")));
-        assert_eq!(p["config"]["mcp_servers.glass"], json!({"command": "/glass", "args": ["mcp"]}));
+        assert_eq!(p["config"]["mcp_servers.glass"], json!({"command": "/glass", "args": ["mcp", "--by", "chat"]}));
         assert!(p.get("model").is_none(), "Codex's own default");
         assert!(answer(&mut s, &next[1]["id"], json!({"thread": {"id": "t"}, "model": "gpt"})).is_empty());
         assert_eq!(sent(&mut s)[0]["params"]["input"][0]["text"], "hi");

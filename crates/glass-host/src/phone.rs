@@ -472,6 +472,8 @@ async fn serve(ws: WebSocket, ticket: Ticket) {
             other => match input(other) {
                 Some(o) if control.is_some() => {
                     control = Some(Instant::now());
+                    // A click here can't be told from an agent's, so it doesn't say yes in Glass.
+                    crate::gate::acted();
                     ("input", o)
                 }
                 _ => continue,

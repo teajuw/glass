@@ -37,8 +37,10 @@ To wait for an action's effect, pass `wait_for_change` the `seq` from the screen
 is (\"at x,y\", screenshot pixels), so you can click one without a screenshot.\n\
 - `screenshot` with `marks: true` numbers the front app's elements on the picture (box N is ref eN): see and act in one step.\n\
 - `open` opens an app or a web page directly (macOS).\n\
-- Before anything hard to undo (sending, buying, deleting, posting, changing settings or \
-accounts), call `confirm` and only go ahead if approved.\n\
+- On a Mac, Glass looks at each step and the person is asked before what can't be undone: just take \
+the step, without `confirm`. If it says the person hasn't answered, call the same tool again with the \
+same arguments, and do nothing else meanwhile. On Windows and Linux, call `confirm` before anything hard \
+to undo (sending, buying, deleting, posting, changing settings or accounts) and only go ahead if approved.\n\
 - When you're blocked (a login, a 2FA code, a CAPTCHA, a choice only the person can make), call \
 `request_help` and wait; they'll do it and hand back.\n\
 - `run_command` runs a shell command and returns its output, when the computer's owner has turned \
@@ -99,9 +101,39 @@ impl Host {
     }
 }
 
+/// The agent on the other end of this `glass mcp`.
+struct Caller {
+    /// Tells this run from others, so that a yes to one isn't another's.
+    run: String,
+    /// What it calls itself.
+    name: Mutex<String>,
+}
+
+impl Caller {
+    fn new() -> Caller {
+        let mut b = [0u8; 16];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).expect("random");
+        Caller { run: b.iter().map(|b| format!("{b:02x}")).collect(), name: Mutex::default() }
+    }
+
+    /// Whether `host` lets the call run. A computer whose Glass can't say (too old) doesn't.
+    fn review(&self, host: &Host, tool: &str, args: &Value) -> Result<(), String> {
+        let call = json!({ "run": self.run, "name": *self.name.lock().unwrap(), "tool": tool, "args": args });
+        if looks_only(tool) {
+            // Nothing to decide; it gets the judge ready for the step that follows.
+            let host = host.clone();
+            std::thread::spawn(move || host.call("POST", "/agent/v1/review", Some(&call)));
+            return Ok(());
+        }
+        host.call("POST", "/agent/v1/review", Some(&call)).map(|_| ())
+    }
+}
+
 /// The computer calls go to by default, and the others on the tailnet by name.
 struct Targets {
     home: Host,
+    /// Who the calls come from, when Glass is to look at them before they run (`gate`).
+    reviewed: Option<Caller>,
     found: Mutex<std::collections::HashMap<String, Host>>,
 }
 
@@ -212,7 +244,7 @@ pub(crate) fn reach(url: Option<String>, machine: Option<String>, token_file: Op
         .build()
         .into();
     let home = Host { name: "this computer".into(), base, token, agent };
-    let to = Targets { home, found: Mutex::new(Default::default()) }.pick(machine.as_deref()).map_err(anyhow::Error::msg)?;
+    let to = Targets { home, reviewed: None, found: Mutex::new(Default::default()) }.pick(machine.as_deref()).map_err(anyhow::Error::msg)?;
     Ok((to.name, to.base, to.token, to.agent))
 }
 
@@ -710,7 +742,11 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
         });
     }
     let host = &targets.pick(args["machine"].as_str())?;
-    match plan(name, args)? {
+    let plan = plan(name, args)?;
+    if let Some(caller) = &targets.reviewed {
+        caller.review(host, name, args)?;
+    }
+    match plan {
         Step::Displays => {
             let v = host.call("GET", "/agent/v1/displays", None)?;
             Ok(displays_content(&v["displays"]))
@@ -759,6 +795,9 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
 fn handle(targets: &Targets, req: &Value) -> Option<Value> {
     let id = req.get("id")?.clone();
     let method = req["method"].as_str().unwrap_or("");
+    if let (Some(caller), "initialize") = (&targets.reviewed, method) {
+        *caller.name.lock().unwrap() = req["params"]["clientInfo"]["name"].as_str().unwrap_or("").into();
+    }
     let result = match method {
         "initialize" => json!({
             "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL),
@@ -787,7 +826,7 @@ fn handle(targets: &Targets, req: &Value) -> Option<Value> {
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
-pub fn run(url: Option<String>, machine: Option<String>, token_file: Option<PathBuf>) -> Result<()> {
+pub fn run(url: Option<String>, machine: Option<String>, token_file: Option<PathBuf>, reviewed: bool) -> Result<()> {
     // Without Glass running here, computers reached through agent links still work.
     let (base, token) = match resolve(url.clone(), machine.clone(), token_file) {
         Ok(found) => found,
@@ -805,7 +844,7 @@ pub fn run(url: Option<String>, machine: Option<String>, token_file: Option<Path
         .build()
         .into();
     let home = Host { name: "this computer".into(), base, token, agent };
-    let host = Arc::new(Targets { home, found: Mutex::new(Default::default()) });
+    let host = Arc::new(Targets { home, reviewed: reviewed.then(Caller::new), found: Mutex::new(Default::default()) });
     let out = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {
         let line = line?;

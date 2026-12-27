@@ -16,7 +16,7 @@ An agent running anywhere (Vercel, claude.ai, ChatGPT, a server) asks to use you
 - **From anywhere:** Tailscale Funnel on port 443 where nothing else uses it, otherwise 8443 (`glass agents public on`, or the switch in the Mac app).
   - Funnel points at a separate listener on `127.0.0.1:18443` that serves only the OAuth and MCP routes. The viewer, console and files are never published.
   - Everything arriving through Funnel comes from loopback, so it never counts as an owner device.
-- **The live card** (`phone.rs`): `/mcp` also offers a card that shows this computer in the chat. Its video, Stop and taking over go over a WebSocket, `/agent/v1/card`, on the normal Glass listener only, never through Funnel. It opens for an owner device with a one-use ticket. Without it, the card gets small pictures through `/mcp`.
+- **The live card** (`phone.rs`): `/mcp` also offers a card that shows this computer in the chat. Its video, Stop and taking over go over a WebSocket, `/agent/v1/card`, on the normal Glass listener only, never through Funnel. It opens for an owner device, from a page of Claude's (`claudemcpcontent.com`), with a one-use ticket. Taking over needs a grant to use the computer, not only to see it. Without it, the card gets small pictures through `/mcp`.
 
 ## Endpoints
 
@@ -104,6 +104,7 @@ An agent running anywhere (Vercel, claude.ai, ChatGPT, a server) asks to use you
   - An agent from another device waits up to 20 seconds, then is told to try again.
   - Just looking doesn't wait.
 - **Hourly budget:** 1,500 actions per agent, one per tool call (a follow-up screenshot is free). Going over notifies the owner once, and Resume gives every agent a fresh hour.
+- **Steps that can't be undone (macOS):** Glass looks at each tool call before it runs, a batch as a whole. Ordinary steps go ahead. Sending, buying, deleting and the like wait for the person's yes: the call comes back after 20 s at most, stays blocked, and goes on when the agent makes it again. The same goes for `glass mcp`. On Windows and Linux, agents are told to use `confirm`.
 - **Questions to the person:** `confirm` and `request_help` hold an HTTP agent at most 20 s by default (50 s at most), then come back "pending", and `check_answer` collects the answer.
   - Question ids are random.
   - The same question asked again reuses the one already up, and an agent can have 3 open at most.

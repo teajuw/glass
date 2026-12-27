@@ -164,6 +164,7 @@ pub fn control(op: &str) {
         let (status, fresh_hour) = next_status(s.status, op)?;
         s.status = status;
         if op == "stop" {
+            crate::gate::stopped();
             // Nobody's waiting on answers from an agent that's been stopped.
             // (Agents asking to be let in are a separate matter: they stay.)
             let ids: Vec<u64> = s.asks.iter().filter(|(_, a)| a.kind != "consent").map(|(id, _)| *id).collect();
@@ -231,6 +232,14 @@ pub fn answer_from(id: u64, mut answer: Answer, local: bool) {
             crate::push::activity("An agent's request was denied", &format!("Approving it was refused because {why}. Try again."), "agent-consent");
             answer = Answer { ok: false, note: None };
         }
+    }
+    if answer.ok && local && crate::gate::may_be_its_own(id) {
+        // Up again for a viewer that took it down, to be answered in a moment.
+        tracing::warn!("agent: a yes to {id} came right after an agent's own click: not taken");
+        for m in snapshot().into_iter().filter(|m| matches!(m, ServerMsg::AgentAsk { id: i, .. } if *i == id)) {
+            broadcast(m);
+        }
+        return;
     }
     if let Some(ask) = with(|s| s.asks.remove(&id)) {
         info!("agent: question {id} answered ({})", if answer.ok { "yes/done" } else { "no" });
@@ -842,7 +851,7 @@ pub async fn ask_owner(kind: &'static str, text: &str, choices: Option<Vec<Strin
 }
 
 /// The answer, or `None` (and the question taken down) after `wait`.
-async fn collect(id: u64, rx: oneshot::Receiver<Answer>, wait: Duration) -> Option<Answer> {
+pub(crate) async fn collect(id: u64, rx: oneshot::Receiver<Answer>, wait: Duration) -> Option<Answer> {
     match tokio::time::timeout(wait, rx).await {
         Ok(Ok(a)) => Some(a),
         _ => {
@@ -854,14 +863,15 @@ async fn collect(id: u64, rx: oneshot::Receiver<Answer>, wait: Duration) -> Opti
 }
 
 /// Puts a question up for the owner: viewers, the Glass app, a notification.
-fn post_ask(kind: &'static str, text: &str, choices: Option<Vec<String>>) -> (u64, oneshot::Receiver<Answer>) {
+pub(crate) fn post_ask(kind: &'static str, text: &str, choices: Option<Vec<String>>) -> (u64, oneshot::Receiver<Answer>) {
     let (tx, rx) = oneshot::channel();
     let id = with(|s| {
         let id = new_ask_id();
         s.asks.insert(id, Ask { kind, text: text.to_string(), choices: choices.clone(), reply: tx });
         id
     });
-    info!("agent: asks ({kind}) {text:?}");
+    // What an agent is about to type may be in it: not for the log.
+    info!("agent: asks ({kind}), {} characters", text.chars().count());
     crate::testmode::record("agent", json!({ "ask": kind, "text": text, "choices": choices }));
     broadcast(ServerMsg::AgentAsk { id, kind, text: text.to_string(), choices });
     let title = match kind {
@@ -916,11 +926,18 @@ pub async fn act_as(grant: &crate::grants::Grant, action: Action, charge: bool) 
         }
     }
     AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
+    let touches = action.touches();
+    if touches {
+        crate::gate::acted();
+    }
     let detail = action.audit_detail();
     // The app in front when it acted (after, a click may have switched apps).
     let app = crate::grants::frontmost_app();
     let actor = crate::grants::Actor::Agent(grant.clone());
     let result = crate::grants::ACTOR.scope(actor, act(action)).await;
+    if touches {
+        crate::gate::acted();
+    }
     AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
     match &result {
         Ok(_) => crate::grants::audit(grant, name, &detail, app.as_deref(), true),
@@ -936,6 +953,7 @@ pub fn routes() -> axum::Router {
         .route("/agent/v1/displays", get(http_displays))
         .route("/agent/v1/status", get(http_status))
         .route("/agent/v1/act", post(http_act))
+        .route("/agent/v1/review", post(http_review))
 }
 
 type Peer = ConnectInfo<SocketAddr>;
@@ -1037,6 +1055,11 @@ pub enum Action {
 }
 
 impl Action {
+    /// Whether it may click or type (asking the person something doesn't).
+    fn touches(&self) -> bool {
+        !self.describe().1 && !matches!(self, Action::RequestHelp { .. } | Action::Confirm { .. } | Action::CheckAnswer { .. })
+    }
+
     /// Its name, and whether it only looks.
     pub fn describe(&self) -> (&'static str, bool) {
         match self {
@@ -1210,6 +1233,17 @@ async fn run(action: Action) -> Result<Value, Refused> {
     }
 }
 
+/// Whether a call from `glass mcp` may run, asked before it does (`gate`).
+async fn http_review(peer: Peer, headers: HeaderMap, body: axum::body::Bytes) -> Response<Body> {
+    if let Some(r) = owner(&peer, &headers).await {
+        return r;
+    }
+    if let Some(r) = crate::origin::require_json(&headers) {
+        return r;
+    }
+    reply(crate::gate::review_own(&serde_json::from_slice(&body).unwrap_or_default()).await)
+}
+
 async fn http_act(peer: Peer, headers: HeaderMap, body: axum::body::Bytes) -> Response<Body> {
     if let Some(r) = owner(&peer, &headers).await {
         return r;
@@ -1222,7 +1256,14 @@ async fn http_act(peer: Peer, headers: HeaderMap, body: axum::body::Bytes) -> Re
         Ok(action) => {
             // An agent on the owner's own tools can reach this computer's screen too.
             AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
+            let touches = action.touches();
+            if touches {
+                crate::gate::acted();
+            }
             let result = act(action).await;
+            if touches {
+                crate::gate::acted();
+            }
             AGENT_AT.store(epoch_ms(), std::sync::atomic::Ordering::Relaxed);
             reply(result)
         }

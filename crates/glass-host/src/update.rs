@@ -27,10 +27,18 @@ pub fn available() -> Option<String> {
     LATEST.lock().unwrap().clone().filter(|v| newer(v, CURRENT))
 }
 
-/// Why this copy can't update itself, if it can't: a policy turned updates off, or Glass
-/// was installed for everyone on the computer (the MSI), which the installer here can't
+/// Why our build doesn't update itself: glassdesk.dev has the official one, which would take its
+/// place without the judge (`gate`) and lose the macOS permissions, being signed by someone else.
+const OURS: &str = "This is your own version of Glass, so it doesn't update itself: the official one would replace it.";
+
+/// Why this copy can't update itself, if it can't: it's our build, a policy turned updates off,
+/// or Glass was installed for everyone on the computer (the MSI), which the installer here can't
 /// replace: an administrator updates it, with the new MSI or winget.
 pub fn blocked() -> Option<&'static str> {
+    // Glass's own tests of the offer pin a version; they run no installer.
+    if !(crate::testmode::enabled() && std::env::var_os("GLASS_TEST_LATEST").is_some()) {
+        return Some(OURS);
+    }
     if !crate::policy::load().allows("updates") {
         return Some("Updates are managed by your organization.");
     }
@@ -206,6 +214,15 @@ mod tests {
         std::fs::write(dir.join("install.sh"), "exit 3\n").unwrap();
         assert_eq!(run(&base).status.code(), Some(3));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn our_build_offers_no_update_and_refuses_one() {
+        *super::LATEST.lock().unwrap() = Some("999.0.0".into());
+        assert_eq!(super::available(), None);
+        // Every way to start one asks this first. Not started here: if this broke, that would
+        // install the official Glass on the computer running the tests.
+        assert_eq!(super::blocked(), Some(super::OURS));
     }
 
     #[test]
