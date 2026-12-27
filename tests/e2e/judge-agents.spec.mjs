@@ -2,13 +2,12 @@
 // they run: ordinary ones just happen, and what can't be undone waits for the person. The
 // screen is a pretend one (GLASS_TEST_SCREEN), and so is what the judge says.
 
-import { spawn } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BINARY, Host, test, expect } from './harness.mjs';
+import { agentOn } from './agent.mjs';
+import { Host, test, expect } from './harness.mjs';
 
 const MAIL = 'com.apple.mail';
 const button = (name) => ({ bundle: MAIL, editable: false, chain: [['button', name]] });
@@ -41,30 +40,6 @@ const it = test.extend({
     await use(page.locator('.agent-ask'));
   },
 });
-
-async function agentOn(host, ...flags) {
-  const child = spawn(BINARY, ['mcp', '--url', host.base, '--token-file', join(host.configDir, 'token'), ...flags], {
-    env: { ...process.env, GLASS_CONFIG_DIR: host.configDir }, stdio: ['pipe', 'pipe', 'ignore'],
-  });
-  const waiting = new Map();
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    const m = JSON.parse(line);
-    waiting.get(m.id)?.(m.result);
-  });
-  let next = 0;
-  const rpc = (method, params) => new Promise((done) => {
-    waiting.set(++next, done);
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params })}\n`);
-  });
-  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'Claude', version: '1' } });
-  return {
-    tool: async (name, args = {}) => {
-      const r = await rpc('tools/call', { name, arguments: args });
-      return { ok: !r.isError, text: r.content.map((c) => c.text ?? '').join('\n') };
-    },
-    close: () => child.kill(),
-  };
-}
 
 const downs = async (host) => (await host.input()).events.filter((e) => e.t === 'down').length;
 const everything = async (host) => (await host.input()).events.length;

@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import WebSocket from 'ws'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { start } from './helper.mjs'; import { toCall, toOrder } from '../input.mjs'; import { parts } from '../live.mjs'; import { named, same, setting } from '../macs.mjs';
+import { start } from './helper.mjs'; import { toCall, toOrder } from '../input.mjs'; import { parts, retry } from '../live.mjs'; import { named, same, setting } from '../macs.mjs';
 const size = { width: 1280, height: 540 }, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, what) => { for (let i = 0; i < 100; i++) { if (f()) return; await sleep(30); } assert.fail(`never: ${what}`); };
 /** Opens the card's connection the way the card does. */
@@ -107,4 +107,22 @@ test('a locked Mac says so, and Claude waits; keeping it awake is asked for', as
     assert.deepEqual(s.did().at(-1), ['mini', { do: 'awake', minutes: 60, why: 'renaming photos' }]);
     assert.match(text(await tool(s, 'ask_to_keep_awake', { minutes: 60, why: 'renaming photos' })), /said no/);
   } finally { s.stop(); }
+});
+
+test('Stop counts at once, also while the Mac cannot be reached, and gets there when it can', async () => {
+  const s = start();
+  try {
+    const { html } = await s.card(), c = join(html); await until(() => c.video > 3, 'video');
+    s.reach(false); await until(() => c.said.some((m) => m.t === 'trouble'), 'the trouble'); c.send({ t: 'stop' }); await sleep(300);
+    assert.ok(!s.did().some((x) => x[1]?.do === 'stop'), 'not there yet');
+    const r = await tool(s, 'click', { x: 1, y: 2 }); assert.ok(r.result.isError); assert.match(text(r), /stopped you/); assert.ok(!s.did().some((x) => x[0] === 'click'));
+    c.ws.close(); // even with the card gone
+    s.reach(true); await until(() => s.did().some((x) => x[1]?.do === 'stop'), 'the stop').catch(async () => { await sleep(3000); assert.ok(s.did().some((x) => x[1]?.do === 'stop'), 'the stop gets there'); });
+    await sleep(300); assert.ok(!(await tool(s, 'click', { x: 1, y: 2 })).result.isError, 'then Glass is the one that holds Claude back');
+  } finally { s.stop(); }
+});
+
+test('a Mac that restarts is waited for, but not forever', () => {
+  let waited = 0, n = 0; for (let ms; (ms = retry(++n)) !== null; waited += ms) assert.ok(ms >= 1000 && ms <= 5000);
+  assert.ok(waited > 5 * 60_000 && waited < 20 * 60_000, `${waited}`);
 });

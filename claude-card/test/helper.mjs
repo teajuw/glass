@@ -8,5 +8,5 @@ export function start(env = {}) {
   const call = (method, params) => new Promise((r) => { wait.set(++id, r); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
   /** The card's address and what lets it take over, as Claude hands them to the card. */
   const card = async (args = {}) => ({ html: (await call('resources/read', { uri: 'ui://my-mac-live/view.html' })).result.contents[0], shown: (await call('tools/call', { name: 'show_my_mac', arguments: args })).result });
-  return { call, card, did: () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((x) => JSON.parse(x)), stop: () => p.stdin.end() };
+  return { call, card, /** Whether the Mac can be reached. */ reach: (on) => (on ? fs.rmSync(log + '.down', { force: true }) : fs.writeFileSync(log + '.down', '')), did: () => fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((x) => JSON.parse(x)), stop: () => p.stdin.end() };
 }

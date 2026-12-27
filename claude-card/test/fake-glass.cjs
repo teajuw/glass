@@ -9,17 +9,19 @@ const say = (id, content, isError) => process.stdout.write(JSON.stringify({ json
 const log = (x) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(x) + '\n');
 if (process.argv[2] === 'live') {
   if (process.env.FAKE_OLD) { console.error("error: unrecognized subcommand 'live'"); process.exit(2); }
+  // While this file is there, the Mac can't be reached.
+  const down = process.env.FAKE_LOG + '.down', cut = () => { if (fs.existsSync(down)) { console.error("Error: can't reach Glass on mini"); process.exit(1); } }; cut();
   const at = process.argv.indexOf('--order'), awake = process.env.FAKE_LOG + '.awake';
   if (process.argv.includes('nowhere')) { console.error('Error: no machine called "nowhere"'); process.exit(1); }
   if (at > 0) {
-    const o = JSON.parse(process.argv[at + 1]), on = process.argv.indexOf('--machine'); log([on > 0 ? process.argv[on + 1] : 'this', o]);
+    const o = JSON.parse(process.argv[at + 1]), on = process.argv.indexOf('--machine'); log([on > 0 ? process.argv[on + 1] : 'this', o]); if (o.do === 'stop') return console.log('{"ok":true}');
     console.log(JSON.stringify(o.do === 'state' ? { status: { stopped: false, paused: false }, locked: !!process.env.FAKE_LOCKED, awake: null } : fs.existsSync(awake) ? { awake: 'no' } : (fs.writeFileSync(awake, ''), { awake: 'asked' }))); return;
   }
   const part = (kind, body) => { const b = Buffer.from(body), h = Buffer.alloc(5); h.writeUInt32BE(b.length + 1); h[4] = kind; process.stdout.write(Buffer.concat([h, b])); }, tell = (m) => part(1, JSON.stringify(m));
   const ask = { id: 7, kind: 'confirm', text: 'Send the email to Sam?' }; let stopped = false;
   tell({ t: 'hello', status: { stopped, paused: false }, asks: [ask] }); tell({ t: 'did', kind: 'type', detail: '"hello"' });
   tell({ t: 'tick', locked: !!process.env.FAKE_LOCKED, awake: null });
-  setInterval(() => part(2, [1, 0, 0, 0, 1, 0x67]), 30);
+  setInterval(() => { cut(); part(2, [1, 0, 0, 0, 1, 0x67]); }, 30);
   rl.createInterface({ input: process.stdin }).on('line', (l) => { const o = JSON.parse(l); log(o); if (o.do === 'stop') tell({ t: 'status', status: { stopped: true, paused: false } }); if (o.do === 'no') tell({ t: 'asks', asks: [] }); }).on('close', () => process.exit(0));
   return;
 }
