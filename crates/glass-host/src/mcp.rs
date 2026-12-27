@@ -234,6 +234,20 @@ fn resolve(url: Option<String>, machine: Option<String>, token_file: Option<Path
     Ok((local_url()?.trim_end_matches('/').to_string(), local_token()))
 }
 
+/// This computer, or `machine` by its name in Glass: what to call it, its address, its token
+/// (this computer's only) and a client to ask it with.
+pub(crate) fn reach(url: Option<String>, machine: Option<String>, token_file: Option<PathBuf>) -> Result<(String, String, Option<String>, ureq::Agent)> {
+    let (base, token) = resolve(url, None, token_file)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(std::time::Duration::from_secs(4)))
+        .build()
+        .into();
+    let home = Host { name: "this computer".into(), base, token, agent };
+    let to = Targets { home, reviewed: None, found: Mutex::new(Default::default()) }.pick(machine.as_deref()).map_err(anyhow::Error::msg)?;
+    Ok((to.name, to.base, to.token, to.agent))
+}
+
 fn schema(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required })
 }

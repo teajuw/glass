@@ -1,0 +1,6 @@
+import { build } from 'esbuild';
+import fs from 'node:fs';
+const js = (await build({ entryPoints: ['view.ts'], bundle: true, minify: true, format: 'esm', write: false, target: 'es2022' })).outputFiles[0].text;
+fs.writeFileSync('view.html', fs.readFileSync('view.src.html', 'utf8').replace('/*JS*/', () => js.replaceAll('</script', '<\\/script')));
+await build({ entryPoints: ['server.mjs'], bundle: true, platform: 'node', format: 'esm', outfile: 'dist/server.mjs', loader: { '.html': 'text' }, banner: { js: "import{createRequire}from'node:module';const require=createRequire(import.meta.url);" } });
+fs.copyFileSync('manifest.json', 'dist/manifest.json');

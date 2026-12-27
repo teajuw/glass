@@ -1,0 +1,20 @@
+{
+  "name": "live-view-card",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node dist/server.mjs",
+    "check": "node harness.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.6.7",
+    "ws": "8.23.4",
+    "esbuild": "0.28.2",
+    "wrangler": "4.177.0"
+  }
+}
