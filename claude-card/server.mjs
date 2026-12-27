@@ -171,7 +171,7 @@ async function handle(m, origin) {
   const said = (text, more) => ok({ content: [{ type: 'text', text }], ...more });
   const meta = { ui: { csp: { connectDomains: [origin] }, prefersBorder: false } };
   switch (m.method) {
-    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.1' } });
+    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.3' } });
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: [...tools, ...await glassTools().catch(() => [])] });
     case 'resources/list': return ok({ resources: [{ uri: URI, name: 'My Mac live', mimeType: 'text/html;profile=mcp-app', _meta: meta }] });

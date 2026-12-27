@@ -118,14 +118,32 @@ document.addEventListener('visibilitychange', () => send({ t: 'watch', on: !docu
 
 // The person's hand. Everything below reads and shows a place in the picture through `spot`, so
 // a zoomed picture only has to change that.
-const spot = (e: MouseEvent) => { const b = canvas.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height }; };
+type Place = { clientX: number; clientY: number };
+// A pixel here is a few on the Mac, and a hidden Dock only opens from the very last one.
+const along = (v: number, size: number) => (v < 1.5 ? 0 : v > size - 1.5 ? 0.9999 : v / size);
+const spot = (e: Place) => { const b = canvas.getBoundingClientRect(); return { x: along(e.clientX - b.left, b.width), y: along(e.clientY - b.top, b.height) }; };
 // With a Glass that has `feed`, the pointer here is the Mac's own, drawn by this page: it moves at
 // once, and the Mac's follows. An older one only takes whole clicks, and shows a cross.
 let quick = false;
 const side = (e: MouseEvent) => (e.button === 2 || (e.button === 0 && e.ctrlKey) ? 'right' : 'left');
 let at: { x: number; y: number } | null = null, moving = 0, pressed = '';
 const go = () => { moving = 0; if (at) { send({ t: 'move', ...at }); at = null; moving = window.setTimeout(go, 8); } };
-canvas.addEventListener('pointermove', (e) => { if (!held || !quick) return; at = spot(e); if (!moving) go(); });
+let was: Place | null = null, way = { x: 0, y: 0 }, pushing = 0;
+/** A hand that leaves the picture pushes the Mac's pointer against that edge for a moment, as a mouse would. */
+canvas.addEventListener('pointerleave', (e) => {
+  const from = was; was = null; if (!held || !quick || pressed || !from) return;
+  const b = canvas.getBoundingClientRect(), inside = (p: Place) => p.clientX > b.left && p.clientX < b.right && p.clientY > b.top && p.clientY < b.bottom;
+  if (inside(e) && e.relatedTarget) return; // onto the menu, not out
+  let p: Place = inside(e) ? { clientX: from.clientX + way.x, clientY: from.clientY + way.y } : e;
+  if (inside(p)) {
+    const to = [p.clientX - b.left, b.right - p.clientX, p.clientY - b.top, b.bottom - p.clientY], side = to.indexOf(Math.min(...to));
+    p = { clientX: [b.left, b.right][side] ?? p.clientX, clientY: [, , b.top, b.bottom][side] ?? p.clientY };
+  }
+  const edge = spot(p); let left = 8; clearTimeout(moving); moving = 0; at = null; clearInterval(pushing);
+  const push = () => { if (!held || !left--) return clearInterval(pushing); send({ t: 'move', ...edge }); };
+  push(); pushing = window.setInterval(push, 50);
+});
+canvas.addEventListener('pointermove', (e) => { if (!held || !quick) return; clearInterval(pushing); if (was) way = { x: e.clientX - was.clientX, y: e.clientY - was.clientY }; was = e; at = spot(e); if (!moving) go(); });
 canvas.addEventListener('pointerdown', (e) => { take(); if (!held || !quick || pressed || (e.button !== 0 && e.button !== 2)) return; flush(); at = null; canvas.setPointerCapture(e.pointerId); send({ t: 'down', ...spot(e), button: pressed = side(e) }); });
 const lift = (e: PointerEvent) => { if (!pressed) return; at = null; send({ t: 'up', ...spot(e), button: pressed }); pressed = ''; };
 canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
@@ -157,6 +175,9 @@ const PLACES: Record<string, string> = { Minus: '-', Equal: '=', Comma: ',', Per
 const plain = (e: KeyboardEvent) => e.key.length > 1 && e.key !== 'Dead' ? e.key : !e.altKey && /^[a-z0-9]$/i.test(e.key) ? e.key : e.code.match(/^(?:Key|Digit)(.)$/)?.[1].toLowerCase() ?? PLACES[e.code] ?? e.key;
 field.addEventListener('keydown', (e) => {
   if (!typing() || e.isComposing) return;
+  // macOS takes ⌘Space and ⌘Tab before this page sees them, so these stand in for them.
+  const meant = e.metaKey || e.shiftKey ? undefined : e.code === 'Space' && e.ctrlKey && !e.altKey ? ' ' : e.code === 'Tab' && e.altKey && !e.ctrlKey ? 'Tab' : undefined;
+  if (meant) { e.preventDefault(); e.stopPropagation(); flush(); if (!e.repeat) send({ t: 'key', key: meant, cmd: true }); return; }
   if ((e.key.length === 1 || e.key === 'Dead' || e.key === 'Process') && !e.metaKey && !e.ctrlKey) return; // text: `input` has it next
   e.preventDefault(); e.stopPropagation(); flush();
   send({ t: 'key', key: plain(e), cmd: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
@@ -170,7 +191,7 @@ const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-exp
 more.onclick = () => unfold(menu.hidden);
 document.addEventListener('click', (e) => { if (e.target !== more) unfold(false); });
 
-const app = new App({ name: 'my-mac-live', version: '0.3.1' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
+const app = new App({ name: 'my-mac-live', version: '0.3.3' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
 const fit = () => { const c: any = app.getHostContext(); document.body.classList.toggle('full', c?.displayMode === 'fullscreen'); big.hidden = c?.displayMode === 'fullscreen' || (c?.availableDisplayModes && !c.availableDisplayModes.includes('fullscreen')); };
 big.onclick = () => app.requestDisplayMode({ mode: 'fullscreen' }).catch(() => note("Claude can't make it bigger here", true));
 app.onhostcontextchanged = fit;
