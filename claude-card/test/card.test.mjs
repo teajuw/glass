@@ -30,6 +30,7 @@ test('the card shows what Claude does, stops it and says no; it can never say ye
   const s = start();
   try {
     const { html, shown } = await s.card(), hand = shown._meta['my-mac-live/hand'], c = join(html);
+    assert.equal(html._meta.ui.preferredDisplayMode, 'fullscreen', 'beside the chat');
     assert.ok(!html.text.includes(hand), 'the page alone cannot take over');
     assert.ok(!JSON.stringify([shown.content, shown.structuredContent]).includes(hand), 'nor can what Claude reads');
     await until(() => c.video > 3, 'video');
