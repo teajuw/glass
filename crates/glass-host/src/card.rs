@@ -32,12 +32,12 @@ use crate::control::ServerMsg;
 use crate::media::EncodedFrame;
 
 const PATH: &str = "/agent/v1/live";
-const JSON: u8 = 1;
+pub const JSON: u8 = 1;
 const VIDEO: u8 = 2;
 const KEYFRAME: u8 = 1;
 const HEVC: u8 = 2;
 /// Parts waiting for a slow reader before video is skipped.
-const WAITING: usize = 32;
+pub const WAITING: usize = 32;
 /// Sent this often even when nothing changes, so a reader can tell a still screen from a dead link.
 const TICK: Duration = Duration::from_secs(2);
 /// Between requests for a keyframe to start again on.
@@ -65,7 +65,7 @@ fn part(kind: u8, head: &[u8], body: &[u8]) -> Bytes {
     out.into()
 }
 
-fn say(v: Value) -> Bytes {
+pub fn say(v: Value) -> Bytes {
     part(JSON, &[], v.to_string().as_bytes())
 }
 
@@ -75,12 +75,12 @@ fn picture(f: &EncodedFrame) -> Bytes {
 }
 
 /// Questions the card shows. Letting a new agent in is Glass's own business.
-fn asks() -> Vec<Value> {
+pub fn asks() -> Vec<Value> {
     computer::asks().into_iter().filter(|a| a["kind"] != "consent").collect()
 }
 
 /// Whether the screen is locked, and until when it's kept on for a job.
-async fn screen() -> Value {
+pub async fn screen() -> Value {
     let locked = tokio::task::spawn_blocking(crate::unlock::locked).await.unwrap_or(false);
     json!({ "t": "tick", "locked": locked, "awake": crate::awake::until() })
 }
@@ -125,77 +125,80 @@ async fn watch(peer: Peer, headers: HeaderMap) -> Response<Body> {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "Glass isn't ready" }))).into_response();
     };
     let (tx, rx) = mpsc::channel::<Bytes>(WAITING);
-    tokio::spawn(async move {
-        // Subscribed before the first picture and the first state, so nothing falls between.
-        let mut frames = shared.frames.subscribe();
-        let mut events = shared.events.subscribe();
-        let _pointer = crate::cursor::bake();
-        let _capture = crate::media::hold_capture(shared.video.clone());
-        // The card's decoder is a browser's: H.264 is the one they all have.
-        let mut id = [0u8; 8];
-        let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut id);
-        let _codec = crate::codec::joined(u64::from_le_bytes(id), false, false);
-        let hello = json!({ "t": "hello", "status": computer::status(), "asks": asks() });
-        if tx.send(say(hello)).await.is_err() {
-            return;
-        }
-        shared.video.request_keyframe(Some(0));
-        let mut gate = Gate::default();
-        let mut tick = tokio::time::interval(TICK);
-        let mut asked = Instant::now();
-        loop {
-            let out = tokio::select! {
-                _ = tx.closed() => return,
-                _ = tick.tick() => {
-                    if !gate.started {
-                        // A still screen sends nothing by itself.
-                        shared.video.request_keyframe(Some(0));
-                    }
-                    say(screen().await)
-                }
-                e = events.recv() => match e {
-                    Ok(msg) => match heard(msg) {
-                        Some(v) => say(v),
-                        None => continue,
-                    },
-                    Err(broadcast::error::RecvError::Lagged(_)) => say(json!({ "t": "hello", "status": computer::status(), "asks": asks() })),
-                    Err(broadcast::error::RecvError::Closed) => return,
-                },
-                f = frames.recv() => {
-                    match f {
-                        Ok(f) if f.stream != 0 => {}
-                        Ok(f) if !gate.pass(f.keyframe) => {
-                            // The reader has caught up: start again.
-                            if tx.capacity() > WAITING / 2 && asked.elapsed() > ASK_AGAIN {
-                                asked = Instant::now();
-                                shared.video.request_keyframe(Some(0));
-                            }
-                        }
-                        // Room is kept for state: a Stop has to show even on a slow link.
-                        Ok(f) if tx.capacity() > WAITING / 4 => { let _ = tx.try_send(picture(&f)); }
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                            gate.missed();
-                        }
-                        Err(broadcast::error::RecvError::Closed) => return,
-                    }
-                    continue;
-                }
-            };
-            if tx.send(out).await.is_err() {
-                return;
-            }
-        }
-    });
+    tokio::spawn(feed(tx, shared));
     let body = Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|b| (Ok::<_, std::convert::Infallible>(b), rx))
     }));
     ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
 }
 
+/// Sends the parts until the reader goes.
+pub async fn feed(tx: mpsc::Sender<Bytes>, shared: std::sync::Arc<crate::server::Shared>) {
+    // Subscribed before the first picture and the first state, so nothing falls between.
+    let mut frames = shared.frames.subscribe();
+    let mut events = shared.events.subscribe();
+    let _pointer = crate::cursor::bake();
+    let _capture = crate::media::hold_capture(shared.video.clone());
+    // The card's decoder is a browser's: H.264 is the one they all have.
+    let mut id = [0u8; 8];
+    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut id);
+    let _codec = crate::codec::joined(u64::from_le_bytes(id), false, false);
+    let hello = json!({ "t": "hello", "status": computer::status(), "asks": asks() });
+    if tx.send(say(hello)).await.is_err() {
+        return;
+    }
+    shared.video.request_keyframe(Some(0));
+    let mut gate = Gate::default();
+    let mut tick = tokio::time::interval(TICK);
+    let mut asked = Instant::now();
+    loop {
+        let out = tokio::select! {
+            _ = tx.closed() => return,
+            _ = tick.tick() => {
+                if !gate.started {
+                    // A still screen sends nothing by itself.
+                    shared.video.request_keyframe(Some(0));
+                }
+                say(screen().await)
+            }
+            e = events.recv() => match e {
+                Ok(msg) => match heard(msg) {
+                    Some(v) => say(v),
+                    None => continue,
+                },
+                Err(broadcast::error::RecvError::Lagged(_)) => say(json!({ "t": "hello", "status": computer::status(), "asks": asks() })),
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+            f = frames.recv() => {
+                match f {
+                    Ok(f) if f.stream != 0 => {}
+                    Ok(f) if !gate.pass(f.keyframe) => {
+                        // The reader has caught up: start again.
+                        if tx.capacity() > WAITING / 2 && asked.elapsed() > ASK_AGAIN {
+                            asked = Instant::now();
+                            shared.video.request_keyframe(Some(0));
+                        }
+                    }
+                    // Room is kept for state: a Stop has to show even on a slow link.
+                    Ok(f) if tx.capacity() > WAITING / 4 => { let _ = tx.try_send(picture(&f)); }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                        gate.missed();
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+                continue;
+            }
+        };
+        if tx.send(out).await.is_err() {
+            return;
+        }
+    }
+}
+
 /// What the person can do from the card. `x`, `y` are 0..1 of the picture.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
-enum Order {
+pub enum Order {
     Stop,
     /// No to a question.
     No { id: u64 },
@@ -236,7 +239,7 @@ fn input(order: &Order) -> Result<Vec<InputEvent>, String> {
     })
 }
 
-fn carry_out(order: Order) -> Result<Value, String> {
+pub fn carry_out(order: Order) -> Result<Value, String> {
     let done = json!({ "ok": true });
     match &order {
         Order::Stop => {

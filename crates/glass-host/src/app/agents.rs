@@ -175,7 +175,7 @@ impl GlassApp {
             .as_deref()
             .and_then(|u| u.split("://").nth(1))
             .and_then(|h| h.split([':', '/']).next())
-            .map(|h| format!("https://{h}:{}/mcp", crate::oauth::FUNNEL_PORT));
+            .map(|h| crate::oauth::public_url(h, crate::grants::load().public_port));
         anywhere.push(ui::row(
             "From anywhere",
             match (&public_url, agent.public) {

@@ -5,6 +5,10 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const canvas = $<HTMLCanvasElement>('c'), ctx = canvas.getContext('2d')!, big = $<HTMLButtonElement>('big');
 const [stop, ctl, no, back, more, menu] = ['stop', 'ctl', 'no', 'back', 'more', 'menu'].map((id) => $<HTMLButtonElement>(id));
 let ws: WebSocket | null = null, held = false, over = false, tries = 0, hand = '';
+// Without an address in the page, this is Glass's own copy (phone.rs): each connection takes a new
+// ticket from Glass, and where the video can't be reached, small pictures come through the chat.
+const far = !LIVE; let card = 0, first: string | undefined, chat = false;
+const ask = async (name: string, args: object = {}) => { const r: any = await app.callServerTool({ name, arguments: { card, ...args } }); if (r.isError) throw new Error(r.content?.[0]?.text ?? 'Glass refused'); return r.structuredContent ?? {}; };
 const note = (text: string, live = false) => { $('note').textContent = text; $('dot').className = live ? 'dot on' : 'dot'; };
 const send = (m: object) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 const live = () => { if (!over) note(held ? 'You have control' : 'Live', true); };
@@ -17,15 +21,20 @@ function tell() {
   if (over) return;
   $('awake').textContent = awake && !locked ? `Screen stays on until ${new Date(awake * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
   $('locked').hidden = !locked;
-  $('did').textContent = stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
+  $('did').textContent = stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : chat ? 'For live video, turn on Tailscale and come back' : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
   const a = asks[0]; $('ask').hidden = !a; if (!a) return;
   $('askTitle').textContent = a.kind === 'help' ? 'Claude needs your help' : 'Claude needs your yes'; $('askText').textContent = a.text;
   // No Yes here on purpose: Claude can click what's on this screen. A No is always safe.
   $('askHow').textContent = a.kind === 'help' ? 'Answer in Glass when it is done' : 'Say yes in Glass, on your phone or the Mac'; no.textContent = a.kind === 'help' ? "Can't" : 'No';
 }
 setInterval(tell, 1000);
-stop.onclick = () => { send({ t: 'stop' }); stop.disabled = true; stop.textContent = 'Stopping'; };
-no.onclick = () => { if (asks[0]) send({ t: 'no', id: asks[0].id }); };
+/** Stop and No, which work through the chat too. */
+function order(m: { t: string; id?: number }) {
+  if (!chat) return send(m);
+  ask('card_order', { do: m.t, id: m.id }).catch((e) => heard({ t: 'refused', do: m.t, why: e.message }));
+}
+stop.onclick = () => { order({ t: 'stop' }); stop.disabled = true; stop.textContent = 'Stopping'; };
+no.onclick = () => { if (asks[0]) order({ t: 'no', id: asks[0].id }); };
 
 function paint(p: ImageBitmap | VideoFrame, w: number, h: number) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } ctx.drawImage(p, 0, 0); p.close(); live(); }
 let drawing = false, next: Blob | null = null;
@@ -52,31 +61,54 @@ function frame(b: Uint8Array) {
   if (decoder?.state !== 'configured' || (!key && !codec)) return;
   decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (stamp += 1000), data }));
 }
-function open(machine: string) {
-  ws = new WebSocket(LIVE + (machine ? `?machine=${encodeURIComponent(machine)}` : '')); ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { tries = 0; codec = ''; send({ t: 'watch', on: !document.hidden }); };
+const end = (why: string) => { over = true; hold(false); stop.hidden = $('did').hidden = $('ask').hidden = $('locked').hidden = more.hidden = true; menu.hidden = true; note(why); };
+const MOVED = 'Moved to the newer card below';
+function heard(m: any) {
+  switch (m.t) {
+    case 'mode': video = m.video; break;
+    case 'hello': asks = m.asks; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped && !was && m.t === 'status') told(); break; }
+    case 'asks': asks = m.asks; break;
+    case 'tick': locked = m.locked === true; awake = m.awake ?? 0; break;
+    case 'did': last = { text: words(m.kind, m.detail), at: Date.now() }; break;
+    case 'control': hold(m.on); live(); return;
+    case 'trouble': note(m.why); return;
+    case 'refused': $('did').textContent = m.why; if (m.do === 'stop') { stop.disabled = false; stop.textContent = 'Stop'; } return;
+    default: return;
+  }
+  tell();
+}
+/** Pictures through the chat, until the card is looked at again: then video gets another try. */
+async function pictures(machine: string) {
+  chat = video = true; let failed = 0;
+  while (!over) {
+    if (document.hidden) { await new Promise<void>((r) => document.addEventListener('visibilitychange', () => r(), { once: true })); chat = false; tries = 0; return open(machine); }
+    try {
+      const p = await ask('card_picture'); failed = 0; if (p.moved) return end(MOVED);
+      heard({ ...p, t: 'status' }); heard({ t: 'asks', asks: p.asks }); heard({ ...p, t: 'tick' });
+      if (p.jpeg) { await picture(new Blob([Uint8Array.from(atob(p.jpeg), (c) => c.charCodeAt(0))], { type: 'image/jpeg' })); note('Pictures only', true); }
+      else { note(p.why ?? 'Waiting'); await new Promise((r) => setTimeout(r, 1000)); }
+    } catch (e: any) { if (++failed > 5) return end("Can't reach the Mac. Ask Claude to show it again"); note('Reconnecting'); await new Promise((r) => setTimeout(r, 1000 * failed)); }
+  }
+}
+async function open(machine: string) {
+  let url = LIVE + (machine ? `?machine=${encodeURIComponent(machine)}` : '');
+  if (far) {
+    const got = first ? { url: first } : await ask('card_ticket').catch(() => ({})) as any; first = undefined;
+    if (got.moved) return end(MOVED); if (!got.url) return void pictures(machine); url = got.url;
+  }
+  const mine = ws = new WebSocket(url); ws.binaryType = 'arraybuffer';
+  // A phone without Tailscale gets no answer at all, so it isn't waited for.
+  const slow = far ? window.setTimeout(() => { if (mine.readyState === 0) mine.close(); }, 5000) : 0;
+  ws.onopen = () => { clearTimeout(slow); tries = 0; codec = ''; send({ t: 'watch', on: !document.hidden }); };
   ws.onmessage = (e) => {
     if (typeof e.data !== 'string') { const b = new Uint8Array(e.data); if (b[0] === 1) frame(b.subarray(1)); else void picture(new Blob([b.subarray(1)], { type: 'image/png' })); return; }
-    const m = JSON.parse(e.data);
-    switch (m.t) {
-      case 'mode': video = m.video; break;
-      case 'hello': asks = m.asks; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped && !was && m.t === 'status') told(); break; }
-      case 'asks': asks = m.asks; break;
-      case 'tick': locked = m.locked === true; awake = m.awake ?? 0; break;
-      case 'did': last = { text: words(m.kind, m.detail), at: Date.now() }; break;
-      case 'control': hold(m.on); live(); return;
-      case 'trouble': note(m.why); return;
-      case 'refused': $('did').textContent = m.why; if (m.do === 'stop') { stop.disabled = false; stop.textContent = 'Stop'; } return;
-      default: return;
-    }
-    tell();
+    heard(JSON.parse(e.data));
   };
   ws.onclose = (e) => {
     hold(false); if (over) return;
-    const end = (why: string) => { over = true; stop.hidden = $('did').hidden = $('ask').hidden = $('locked').hidden = more.hidden = true; menu.hidden = true; note(why); };
-    if (e.code === 4001) return end('Moved to the newer card below');
+    clearTimeout(slow); if (e.code === 4001) return end(MOVED);
     if (e.code === 4000) return end('Ended. Ask Claude to show it again');
-    if (++tries > 5) return end("Can't connect. Ask Claude to show it again");
+    if (++tries > (far ? 1 : 5)) return far ? void pictures(machine) : end("Can't connect. Ask Claude to show it again");
     note('Reconnecting'); setTimeout(() => open(machine), 500 * tries);
   };
 }
@@ -108,7 +140,9 @@ app.onhostcontextchanged = fit;
 app.ontoolresult = (r: any) => {
   if (ws || over) return;
   if (r.isError) { over = true; return note(r.content?.[0]?.text ?? "Can't show that Mac"); }
-  const machine = r.structuredContent?.machine ?? ''; hand = r._meta?.['my-mac-live/hand'] ?? ''; hold(false); more.hidden = big.hidden && ctl.hidden; $('name').textContent = machine || 'This Mac'; open(machine);
+  const machine = r.structuredContent?.machine ?? ''; card = r.structuredContent?.card ?? 0; first = r._meta?.['my-mac-live/live']?.url;
+  // On a phone, Glass itself is the place to take over: it has the keyboard and the gestures.
+  hand = far ? (matchMedia('(pointer: fine)').matches ? 'yes' : '') : r._meta?.['my-mac-live/hand'] ?? ''; hold(false); more.hidden = big.hidden && ctl.hidden; $('name').textContent = machine || 'This Mac'; open(machine);
 };
 /** So Claude knows why its next step was refused, before it tries one. */
 const told = () => { app.updateModelContext({ content: [{ type: 'text', text: 'The user stopped you on their Mac. Do not use that Mac again until they say so here.' }] }).catch(() => {}); };

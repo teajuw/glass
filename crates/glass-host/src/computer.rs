@@ -332,6 +332,11 @@ async fn display(id: Option<u32>) -> Result<DisplayInfo, Refused> {
     }
 }
 
+/// The main display's id.
+pub(crate) async fn main_display() -> Result<u32, Refused> {
+    Ok(display(None).await?.id)
+}
+
 /// The size of this agent's last screenshot of `d` (or of a default-sized one).
 fn shot_size(d: &DisplayInfo) -> (u32, u32) {
     with(|s| s.sizes.get(&(asker(), d.id)).copied()).unwrap_or_else(|| {

@@ -2,7 +2,7 @@
 
 As built, 2026-10-25. Planned work is listed at the end.
 
-An agent running anywhere (Vercel, claude.ai, ChatGPT, a server) asks to use your computer. You approve it once with one tap, and from then on it works without prompts, except for what is truly risky. Glass follows the MCP authorization spec and what Vercel Connect expects of a provider, so `vercel connect create https://<machine>:8443/mcp` works, as do claude.ai and ChatGPT connectors and MCP Inspector.
+An agent running anywhere (Vercel, claude.ai, ChatGPT, a server) asks to use your computer. You approve it once with one tap, and from then on it works without prompts, except for what is truly risky. Glass follows the MCP authorization spec and what Vercel Connect expects of a provider, so `vercel connect create https://<machine>:8443/mcp` works, as do ChatGPT connectors and MCP Inspector. claude.ai connectors [only take port 443](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp), so there Glass itself has to be on another port.
 
 ## Principles
 
@@ -13,9 +13,10 @@ An agent running anywhere (Vercel, claude.ai, ChatGPT, a server) asks to use you
 ## Reach
 
 - **On the tailnet:** `https://<machine>.<tailnet>.ts.net/mcp`. This is the normal Glass listener.
-- **From anywhere:** Tailscale Funnel on port 8443 (`glass agents public on`, or the switch in the Mac app).
+- **From anywhere:** Tailscale Funnel on port 443 where nothing else uses it, otherwise 8443 (`glass agents public on`, or the switch in the Mac app).
   - Funnel points at a separate listener on `127.0.0.1:18443` that serves only the OAuth and MCP routes. The viewer, console and files are never published.
   - Everything arriving through Funnel comes from loopback, so it never counts as an owner device.
+- **The live card** (`phone.rs`): `/mcp` also offers a card that shows this computer in the chat. Its video, Stop and taking over go over a WebSocket, `/agent/v1/card`, on the normal Glass listener only, never through Funnel. It opens for an owner device, from a page of Claude's (`claudemcpcontent.com`), with a one-use ticket. Taking over needs a grant to use the computer, not only to see it. Without it, the card gets small pictures through `/mcp`.
 
 ## Endpoints
 
