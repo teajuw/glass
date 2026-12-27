@@ -406,6 +406,12 @@ async function phoneWithKeyboard(browser, host, trackpad = false) {
 }
 const pictureTop = (page) => page.evaluate(() => document.getElementById('screens').getBoundingClientRect().top);
 
+/** Where the pointer went last, once the host has it: asking can be quicker than the tap itself. */
+const lastMove = async (host) => {
+  await expect.poll(async () => (await host.input('move')).events.length).toBeGreaterThan(0);
+  return (await host.input('move')).events.at(-1);
+};
+
 it('the on-screen keyboard slides what was tapped into view, and back when it closes', async ({ browser, host }) => {
   const page = await phoneWithKeyboard(browser, host);
   // Low on the screen: behind a 400 px keyboard.
@@ -417,13 +423,13 @@ it('the on-screen keyboard slides what was tapped into view, and back when it cl
   await page.waitForTimeout(400);
   await host.clearInput();
   await fingers(page, [{ type: 'pointerdown', x: 100, y: 600 }, { type: 'pointerup', x: 100, y: 600 }]);
-  const moved = (await host.input('move')).events.at(-1);
+  const moved = await lastMove(host);
   await page.evaluate(() => window.keyboard(0));
   await expect.poll(() => pictureTop(page)).toBe(0);
   await page.waitForTimeout(400);
   await host.clearInput();
   await fingers(page, [{ type: 'pointerdown', x: 100, y: 600 }, { type: 'pointerup', x: 100, y: 600 }]);
-  const same = (await host.input('move')).events.at(-1);
+  const same = await lastMove(host);
   expect(moved.y).toBeCloseTo(same.y, 2);
 });
 
