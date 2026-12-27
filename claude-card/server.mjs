@@ -92,6 +92,7 @@ async function show(ws, machine) {
       case 'watch': watching = m.on === true; watching ? start() : (hold(false), rest()); return;
       case 'stop': stream?.order({ do: 'stop' }); return;
       case 'no': if (Number.isSafeInteger(m.id)) stream?.order({ do: 'no', id: m.id }); return;
+      case 'done': if (Number.isSafeInteger(m.id)) stream?.order({ do: 'done', id: m.id }); return;
       case 'control': if (!m.on) hold(false); else if (m.key === hand) hold(true); return;
     }
     const order = control && toOrder(m);
@@ -164,7 +165,7 @@ async function keepAwake(machine, a) {
   }[r.awake];
 }
 
-const INSTRUCTIONS = `Use the user's Mac with these tools${MAC ? `. It's ${MAC} unless they name another` : ''}. Call show_my_mac first, so they can watch. If the job takes more than a minute or so without anyone at the Mac, call ask_to_keep_awake. If a tool says the user stopped you, stop and ask here.`;
+const INSTRUCTIONS = `Use the user's Mac with these tools${MAC ? `. It's ${MAC} unless they name another` : ''}. Call show_my_mac first, so they can watch. If the job takes more than a minute or so without anyone at the Mac, call ask_to_keep_awake. If you need the user to do something themselves (sign in, a code, a choice on the screen), call request_help: they see "Your turn", take over and press Done. Then look at the screen before you go on. If a tool says the user stopped you, stop and ask here.`;
 
 async function handle(m, origin) {
   const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result }), no = (code, message) => ({ jsonrpc: '2.0', id: m.id, error: { code, message } });

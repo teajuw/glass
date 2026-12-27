@@ -455,6 +455,20 @@ pub(crate) async fn place() -> Option<String> {
     tokio::time::timeout(Duration::from_secs(2), tokio::task::spawn_blocking(crate::elements::place)).await.ok()?.ok()?
 }
 
+/// The final version of what `step` would send or buy, line by line: what's filled in, and for a
+/// purchase the amounts. Empty for a step that's about neither. `None`: it can't be read.
+pub(crate) async fn version(step: &str) -> Option<Vec<String>> {
+    if has_word(step, &["delete", "erase", "remove", "trash"]) {
+        return Some(Vec::new());
+    }
+    if crate::testmode::enabled() {
+        return Some(pretend()["version"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_owned)).collect());
+    }
+    let buying = has_word(step, &["buy", "purchase", "pay", "order", "checkout", "donate", "subscribe", "book", "reserve", "place", "confirm"]);
+    let read = tokio::task::spawn_blocking(move || crate::elements::version(buying, Duration::from_millis(800)));
+    tokio::time::timeout(Duration::from_secs(2), read).await.ok()?.ok()?
+}
+
 impl Computer for Here {
     fn focus(&self) -> Option<Focus> {
         if crate::testmode::enabled() {

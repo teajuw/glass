@@ -90,7 +90,7 @@ export function createAgent({ control, locate, follow = () => 0, following = { g
     card.setAttribute('role', 'group');
     const title = document.createElement('strong');
     title.textContent = kind === 'help'
-      ? 'The agent needs your help'
+      ? 'Your turn: the agent needs your help'
       : kind === 'consent' ? 'An agent asks to use this computer' : 'The agent asks before it acts';
     const body = document.createElement('p');
     // A consent's text ends with its request id, which isn't for people.

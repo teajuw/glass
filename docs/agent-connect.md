@@ -103,10 +103,13 @@ An agent running anywhere (Vercel, claude.ai, ChatGPT, a server) asks to use you
 - A person using the computer, at its own keyboard and mouse or through a viewer, holds agents for 5 seconds after they stop.
   - An agent from another device waits up to 20 seconds, then is told to try again.
   - Just looking doesn't wait.
+  - Then the agent has to look (`screenshot` or `snapshot`) before it acts again: what it planned was for the screen as it was. The rest of a `batch` isn't run, and the agent is told which steps did. A call that starts with `open` may go ahead without looking. For Glass's own chats only the rest of the batch is dropped.
 - **Hourly budget:** 1,500 actions per agent, one per tool call (a follow-up screenshot is free). Going over notifies the owner once, and Resume gives every agent a fresh hour.
 - **Steps that can't be undone (macOS):** Glass looks at each tool call before it runs, a batch as a whole. Ordinary steps go ahead. Sending, buying, deleting and the like wait for the person's yes: the call comes back after 20 s at most, stays blocked, and goes on when the agent makes it again. The same goes for `glass mcp`. On Windows and Linux, agents are told to use `confirm`.
+  - The question shows the final version as far as Glass can read it: what's filled in in the window (never passwords or codes), and for a purchase its total. If that changes before the step runs, the yes no longer counts and the person is asked again.
 - **Questions to the person:** `confirm` and `request_help` hold an HTTP agent at most 20 s by default (50 s at most), then come back "pending", and `check_answer` collects the answer.
   - Question ids are random.
+  - `request_help` is "Your turn": the person takes over and presses Done, in Glass or on the live card. After it the agent has to look before it acts. Done is never a yes to a step.
   - The same question asked again reuses the one already up, and an agent can have 3 open at most.
 - **The audit log** gets one line per action: grant, agent, action, detail, the app in front before the action, and the result. Typed text is never recorded.
   - Lines are hash-chained, and every writer reads the chain's end under a lock.

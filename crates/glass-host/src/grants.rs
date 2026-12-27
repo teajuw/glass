@@ -1057,6 +1057,19 @@ pub fn app_guard_available() -> bool {
     cfg!(any(target_os = "macos", windows)) || crate::testmode::enabled()
 }
 
+/// Seconds since someone used this computer's own keyboard or mouse, if that can be told.
+pub fn local_input_age() -> Option<f64> {
+    if crate::testmode::enabled() {
+        return None;
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        crate::platform::front::local_input_age()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    None
+}
+
 /// Someone used this computer's own keyboard or mouse in the last few seconds.
 pub fn local_input_recent() -> bool {
     if crate::testmode::enabled() {

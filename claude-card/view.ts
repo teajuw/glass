@@ -3,7 +3,7 @@ import { ago, words } from './words';
 declare const LIVE: string;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('c'), ctx = canvas.getContext('2d')!, big = $<HTMLButtonElement>('big');
-const [stop, ctl, no, back, more, menu] = ['stop', 'ctl', 'no', 'back', 'more', 'menu'].map((id) => $<HTMLButtonElement>(id));
+const [stop, ctl, no, back, more, menu, turn] = ['stop', 'ctl', 'no', 'back', 'more', 'menu', 'turn'].map((id) => $<HTMLButtonElement>(id));
 let ws: WebSocket | null = null, held = false, over = false, tries = 0, hand = '';
 // Without an address in the page, this is Glass's own copy (phone.rs): each connection takes a new
 // ticket from Glass, and where the video can't be reached, small pictures come through the chat.
@@ -12,7 +12,7 @@ const ask = async (name: string, args: object = {}) => { const r: any = await ap
 const note = (text: string, live = false) => { $('note').textContent = text; $('dot').className = live ? 'dot on' : 'dot'; };
 const send = (m: object) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 let until = 0; // a note that stays a moment, over the picture's own
-const live = () => { if (!over && Date.now() > until) note(held ? 'You have control' : 'Live', true); };
+const live = () => { if (!over && Date.now() > until) note(held ? 'You have control' : asks[0]?.kind === 'help' ? 'Waiting for you' : 'Live', true); };
 const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; canvas.style.cursor = on && quick ? 'default' : ''; $('spot').hidden = $('swap').hidden = !on; if (on) take(); else { pressed = ''; at = null; field.value = ''; field.blur(); } tell(); };
 
 // What Claude is doing, whether it's stopped, and whether it needs a yes.
@@ -25,10 +25,15 @@ function tell() {
   $('lockedHow').textContent = refused ? `Claude can't open Glass from here. Unlock it at ${page}` : page ? "Claude can't unlock it. Unlock it in Glass, then ask Claude to carry on" : "Claude can't unlock it. Unlock this Mac, then ask Claude to carry on";
   document.body.classList.toggle('typing', typing());
   $('did').textContent = held && !stopped ? (typing() ? `Your typing goes to ${$('name').textContent}` : `Click the picture to type on ${$('name').textContent}`) : stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : chat ? 'For live video, turn on Tailscale and come back' : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
-  const a = asks[0]; $('ask').hidden = !a; if (!a) return;
-  $('askTitle').textContent = a.kind === 'help' ? 'Claude needs your help' : 'Claude needs your yes'; $('askText').textContent = a.text;
-  // No Yes here on purpose: Claude can click what's on this screen. A No is always safe.
-  $('askHow').textContent = a.kind === 'help' ? 'Answer in Glass when it is done' : 'Say yes in Glass, on your phone or the Mac'; no.textContent = a.kind === 'help' ? "Can't" : 'No';
+  const a = asks[0], mine = a?.kind === 'help'; $('ask').hidden = !a; $('ask').className = mine ? 'turn' : '';
+  back.textContent = held && mine ? 'Done' : 'Give back'; back.className = held && mine ? 'done' : ''; turn.hidden = !mine || held || chat;
+  if (!a) return;
+  $('askTitle').textContent = mine ? 'Your turn' : 'Claude needs your yes'; $('askText').textContent = a.text;
+  // No Yes here on purpose: Claude can click what's on this screen. A No is always safe, and so is
+  // Done: it only says that the person did what they were asked to, and Claude then looks again.
+  turn.textContent = hand ? 'Take control' : 'Done';
+  $('askHow').textContent = !mine ? 'Say yes in Glass, on your phone or the Mac' : chat ? 'Do it in Glass, then press Done there' : held ? 'Press Done when you have, and Claude goes on' : hand ? 'Claude waits until you press Done' : 'Do it in Glass or at the Mac, then press Done';
+  no.textContent = mine ? "Can't" : 'No';
 }
 setInterval(tell, 1000);
 /** Stop and No, which work through the chat too. */
@@ -37,6 +42,9 @@ function order(m: { t: string; id?: number }) {
   ask('card_order', { do: m.t, id: m.id }).catch((e) => heard({ t: 'refused', do: m.t, why: e.message }));
 }
 stop.onclick = () => { order({ t: 'stop' }); stop.disabled = true; stop.textContent = 'Stopping'; };
+/** They did what Claude asked. Never an answer to anything that needs a yes. */
+const finished = () => { if (asks[0]?.kind === 'help') send({ t: 'done', id: asks[0].id }); };
+turn.onclick = () => (hand ? ctl.click() : finished());
 no.onclick = () => { if (asks[0]) order({ t: 'no', id: asks[0].id }); };
 
 function paint(p: ImageBitmap | VideoFrame, w: number, h: number) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } ctx.drawImage(p, 0, 0); p.close(); live(); }
@@ -188,7 +196,7 @@ field.addEventListener('keydown', (e) => {
 $('spot').onclick = () => { send({ t: 'key', key: ' ', cmd: true }); unfold(false); take(); };
 $('swap').onclick = () => { send({ t: 'key', key: 'Tab', cmd: true }); unfold(false); take(); };
 ctl.onclick = () => { unfold(false); send({ t: 'control', on: true, key: hand }); };
-back.onclick = () => { flush(); send({ t: 'control', on: false }); };
+back.onclick = () => { flush(); send({ t: 'control', on: false }); finished(); };
 const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-expanded', String(on)); };
 more.onclick = () => unfold(menu.hidden);
 document.addEventListener('click', (e) => { if (e.target !== more) unfold(false); });

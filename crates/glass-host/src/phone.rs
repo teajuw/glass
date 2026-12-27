@@ -320,6 +320,8 @@ enum Said {
     Watch { on: bool },
     Stop,
     No { id: u64 },
+    /// They did what Claude asked for help with.
+    Done { id: u64 },
     Control { on: bool },
     Click { x: f32, y: f32, #[serde(default)] button: String, #[serde(default)] clicks: u8 },
     Move { x: f32, y: f32 },
@@ -469,6 +471,7 @@ async fn serve(ws: WebSocket, ticket: Ticket) {
             }
             Said::Stop => ("stop", Order::Stop),
             Said::No { id } => ("no", Order::No { id }),
+            Said::Done { id } => ("done", Order::Done { id }),
             other => match input(other) {
                 Some(o) if control.is_some() => {
                     control = Some(Instant::now());

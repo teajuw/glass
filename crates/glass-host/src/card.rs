@@ -296,6 +296,9 @@ pub enum Order {
     Stop,
     /// No to a question.
     No { id: u64 },
+    /// The person did what they were asked to: only for a question that asks for help. It's no yes
+    /// to anything, so it does no harm if an agent presses it: it then has to look at the screen.
+    Done { id: u64 },
     /// How things stand: stopped or paused, locked, kept awake.
     State,
     /// An agent asks to keep the screen on for a job. The owner says yes in Glass.
@@ -355,6 +358,15 @@ pub fn carry_out(order: Order) -> Result<Value, String> {
                 return Err("That question was already answered.".into());
             }
             computer::answer_from(*id, computer::Answer { ok: false, note: None }, true);
+            return Ok(done);
+        }
+        Order::Done { id } => {
+            match asks().iter().find(|a| a["id"].as_u64() == Some(*id)) {
+                None => return Err("That was already answered.".into()),
+                Some(a) if a["kind"] != "help" => return Err("Answer that in Glass.".into()),
+                _ => {}
+            }
+            computer::answer_from(*id, computer::Answer { ok: true, note: None }, true);
             return Ok(done);
         }
         Order::State => {

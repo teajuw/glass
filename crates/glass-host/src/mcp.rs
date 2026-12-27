@@ -42,7 +42,9 @@ the step, without `confirm`. If it says the person hasn't answered, call the sam
 same arguments, and do nothing else meanwhile. On Windows and Linux, call `confirm` before anything hard \
 to undo (sending, buying, deleting, posting, changing settings or accounts) and only go ahead if approved.\n\
 - When you're blocked (a login, a 2FA code, a CAPTCHA, a choice only the person can make), call \
-`request_help` and wait; they'll do it and hand back.\n\
+`request_help` and wait. The person sees \"Your turn\", takes over, and presses Done. Look before you go on.\n\
+- When the person uses the computer, what's left of your plan is dropped, a batch in the middle too, and \
+you're told so. Look, then plan again toward what they asked for.\n\
 - `run_command` runs a shell command and returns its output, when the computer's owner has turned \
 it on; prefer it to typing into a terminal window. If it says it's off, don't work around it: use \
 the screen, or ask the person.\n\
@@ -96,7 +98,8 @@ impl Host {
         }
     }
 
-    fn act(&self, action: Value) -> Result<Value, String> {
+    fn act(&self, mut action: Value, from: Value) -> Result<Value, String> {
+        action["from"] = from;
         self.call("POST", "/agent/v1/act", Some(&action))
     }
 }
@@ -132,8 +135,10 @@ impl Caller {
 /// The computer calls go to by default, and the others on the tailnet by name.
 struct Targets {
     home: Host,
-    /// Who the calls come from, when Glass is to look at them before they run (`gate`).
-    reviewed: Option<Caller>,
+    caller: Caller,
+    /// Whose steps these are, when Glass isn't to look at them before they run (`gate`): the
+    /// person's own (`person`), or a Glass chat's (`chat`).
+    by: Option<String>,
     found: Mutex<std::collections::HashMap<String, Host>>,
 }
 
@@ -244,7 +249,7 @@ pub(crate) fn reach(url: Option<String>, machine: Option<String>, token_file: Op
         .build()
         .into();
     let home = Host { name: "this computer".into(), base, token, agent };
-    let to = Targets { home, reviewed: None, found: Mutex::new(Default::default()) }.pick(machine.as_deref()).map_err(anyhow::Error::msg)?;
+    let to = Targets { home, caller: Caller::new(), by: None, found: Mutex::new(Default::default()) }.pick(machine.as_deref()).map_err(anyhow::Error::msg)?;
     Ok((to.name, to.base, to.token, to.agent))
 }
 
@@ -321,7 +326,7 @@ pub(crate) fn tools() -> Value {
               "cwd": { "type": "string", "description": "Folder to run it in (~ is the home folder); the home folder if left out." },
               "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 600, "description": "Stopped after this long (30 by default, 600 at most)." },
               "stdin": { "type": "string", "description": "Text given to the command on its standard input." } }), &["command"]) },
-        { "name": "request_help", "description": "Asks the person to do something you can't (sign in, a 2FA code, a CAPTCHA, a decision) and waits until they say it's done. Their note comes back. If they haven't answered within wait_seconds, it says the question is pending: collect the answer later with check_answer.",
+        { "name": "request_help", "description": "Asks the person to do something you can't (sign in, a 2FA code, a CAPTCHA, a decision) and waits until they say it's done. They see it as \"Your turn\" and take over the computer. Then look at the screen before you go on. Their note comes back. It isn't a yes to anything else. If they haven't answered within wait_seconds, it says the question is pending: collect the answer later with check_answer.",
           "inputSchema": schema(json!({ "message": { "type": "string", "description": "What you need them to do, in one or two sentences." }, "wait_seconds": wait }), &["message"]) },
         { "name": "confirm", "description": "Asks the person to approve an action before you take it (sending, buying, deleting, posting…). Waits for yes or no. If they haven't answered within wait_seconds, it says the question is pending: don't take the action; collect the answer later with check_answer.",
           "inputSchema": schema(json!({ "action": { "type": "string", "description": "Exactly what you're about to do." }, "wait_seconds": wait }), &["action"]) },
@@ -552,8 +557,10 @@ pub(crate) fn show(how: Show, v: &Value) -> Vec<Value> {
         Show::Help => {
             let note = v["note"].as_str().filter(|n| !n.is_empty());
             vec![text(match (v["done"].as_bool().unwrap_or(false), note) {
-                (true, Some(n)) => format!("The person says it's done: {n}"),
-                (true, None) => "The person says it's done. Take a screenshot to see where things are.".into(),
+                (true, n) => {
+                    let said = n.map(|n| format!(": {n}")).unwrap_or(".".into());
+                    format!("The person says it's done{said}\nThe screen has changed since you asked: look (screenshot or snapshot) before you do anything else, then go on from there.")
+                }
                 (false, Some(n)) => format!("The person declined: {n}"),
                 (false, None) => "The person declined.".into(),
             })]
@@ -743,34 +750,41 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
     }
     let host = &targets.pick(args["machine"].as_str())?;
     let plan = plan(name, args)?;
-    if let Some(caller) = &targets.reviewed {
-        caller.review(host, name, args)?;
+    if targets.by.is_none() {
+        targets.caller.review(host, name, args)?;
     }
+    // What each action is part of, so that Glass can tell when it was planned (`computer::Part`).
+    let from = |first: bool, batch: bool| match targets.by.as_deref() {
+        Some("person") => json!({ "by": "person" }),
+        by => json!({ "who": format!("own:{}", targets.caller.run), "first": first, "batch": batch, "chat": by == Some("chat") }),
+    };
     match plan {
         Step::Displays => {
             let v = host.call("GET", "/agent/v1/displays", None)?;
             Ok(displays_content(&v["displays"]))
         }
         Step::Act { action, show: how, after, display } => {
-            let v = host.act(action)?;
+            let v = host.act(action, from(true, false))?;
             let mut out = show(how, &v);
             if after {
-                let _ = host.act(wait_after(&display, &v));
-                let shot = host.act(json!({ "action": "screenshot", "display": display }))?;
+                let _ = host.act(wait_after(&display, &v), from(false, false));
+                let shot = host.act(json!({ "action": "screenshot", "display": display }), from(false, false))?;
                 out.extend(image_content(&shot));
             }
             Ok(out)
         }
         Step::Batch { steps, after } => {
             let (total, mut lines, mut last, mut shown) = (steps.len(), Vec::new(), Value::Null, Value::Null);
+            let mut first = true;
             for (i, step) in steps.into_iter().enumerate() {
                 match step {
                     BatchStep::Pause(d) => {
                         std::thread::sleep(d);
                         lines.push(format!("{}. pause: {} ms", i + 1, d.as_millis()));
                     }
-                    BatchStep::Act { tool, action, show: how, display } => match host.act(action) {
+                    BatchStep::Act { tool, action, show: how, display } => match host.act(action, from(first, true)) {
                         Ok(v) => {
+                            first &= looks_only(&tool);
                             lines.push(batch_line(i, &tool, how, &v));
                             if !display.is_null() {
                                 shown = display;
@@ -783,8 +797,8 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
             }
             let mut out = batch_report(lines, &last, None)?;
             if after {
-                let _ = host.act(wait_after(&shown, &last));
-                let shot = host.act(json!({ "action": "screenshot", "display": shown }))?;
+                let _ = host.act(wait_after(&shown, &last), from(false, false));
+                let shot = host.act(json!({ "action": "screenshot", "display": shown }), from(false, false))?;
                 out.extend(image_content(&shot));
             }
             Ok(out)
@@ -795,8 +809,8 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
 fn handle(targets: &Targets, req: &Value) -> Option<Value> {
     let id = req.get("id")?.clone();
     let method = req["method"].as_str().unwrap_or("");
-    if let (Some(caller), "initialize") = (&targets.reviewed, method) {
-        *caller.name.lock().unwrap() = req["params"]["clientInfo"]["name"].as_str().unwrap_or("").into();
+    if method == "initialize" {
+        *targets.caller.name.lock().unwrap() = req["params"]["clientInfo"]["name"].as_str().unwrap_or("").into();
     }
     let result = match method {
         "initialize" => json!({
@@ -826,7 +840,7 @@ fn handle(targets: &Targets, req: &Value) -> Option<Value> {
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
-pub fn run(url: Option<String>, machine: Option<String>, token_file: Option<PathBuf>, reviewed: bool) -> Result<()> {
+pub fn run(url: Option<String>, machine: Option<String>, token_file: Option<PathBuf>, by: Option<String>) -> Result<()> {
     // Without Glass running here, computers reached through agent links still work.
     let (base, token) = match resolve(url.clone(), machine.clone(), token_file) {
         Ok(found) => found,
@@ -844,7 +858,7 @@ pub fn run(url: Option<String>, machine: Option<String>, token_file: Option<Path
         .build()
         .into();
     let home = Host { name: "this computer".into(), base, token, agent };
-    let host = Arc::new(Targets { home, reviewed: reviewed.then(Caller::new), found: Mutex::new(Default::default()) });
+    let host = Arc::new(Targets { home, caller: Caller::new(), by, found: Mutex::new(Default::default()) });
     let out = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {
         let line = line?;

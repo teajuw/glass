@@ -492,6 +492,94 @@ pub(crate) fn reading(app: Option<&str>, within: Duration) -> Option<(String, St
     (!text.is_empty()).then_some((found.name, text))
 }
 
+/// What's filled in in the window in front, and, when `buying`, what it costs: the final version
+/// of what a button there would send or buy, line by line. Blocks for up to about `within`.
+/// `None` when it can't be read, or not all of it.
+pub(crate) fn version(buying: bool, within: Duration) -> Option<Vec<String>> {
+    let found = ax::find_app(None).ok()?;
+    let walk = ax::walk(&found, false, Budget { depth: MOST_DEPTH, nodes: 1500, until: Instant::now() + within }).ok()?;
+    let mut out = filled_in(&walk.roots);
+    if buying {
+        out.extend(amounts(&walk.roots));
+    }
+    if walk.partial {
+        out.push("(Not all of the window could be read.)".into());
+    }
+    Some(out)
+}
+
+/// All the text in something.
+fn text_in(n: &Node, out: &mut Vec<String>) {
+    out.extend([&n.name, &n.value].into_iter().flatten().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()).take(1));
+    n.children.iter().for_each(|c| text_in(c, out));
+}
+
+/// A long number, such as a card's, by its end: a question also goes to notifications.
+fn masked(value: &str) -> String {
+    let digits: String = value.chars().filter(char::is_ascii_digit).collect();
+    let number = digits.len() >= 12 && value.chars().all(|c| c.is_ascii_digit() || " -".contains(c));
+    if number { format!("ends in {}", &digits[digits.len() - 4..]) } else { value.into() }
+}
+
+/// Each field with something in it: `To: Sam`. Not passwords or codes, nor what looks something up.
+fn filled_in(roots: &[Node]) -> Vec<String> {
+    fn go(n: &Node, out: &mut Vec<String>) {
+        if !n.editable {
+            return n.children.iter().for_each(|c| go(c, out));
+        }
+        let name = n.name.as_deref().unwrap_or("").trim().trim_end_matches(':');
+        let is = |words: &[&str]| name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w));
+        if n.role == "searchfield" || is(&["search", "find", "filter"]) {
+            return;
+        }
+        let secret = n.secret || is(&["password", "passcode", "pin", "cvc", "cvv", "csc", "ssn"]) || ["security code", "verification code"].iter().any(|s| name.to_lowercase().contains(s));
+        let value = n.value.clone().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| {
+            let mut inside = Vec::new();
+            n.children.iter().for_each(|c| text_in(c, &mut inside));
+            inside.join(" ")
+        });
+        let value = value.trim();
+        if secret || value.is_empty() || value == name {
+            return;
+        }
+        out.push(format!("{}: {}", if name.is_empty() { "Text" } else { name }, masked(value)));
+    }
+    let mut out = Vec::new();
+    roots.iter().for_each(|r| go(r, &mut out));
+    out
+}
+
+/// Whether a text has an amount of money in it.
+fn has_money(text: &str) -> bool {
+    const SIGNS: &[char] = &['$', '€', '£', '¥', '₩', '₹'];
+    let near = |s: &str| s.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    let before = |s: &str| s.trim_end().ends_with(|c: char| c.is_ascii_digit());
+    text.char_indices().filter(|(_, c)| SIGNS.contains(c)).any(|(i, c)| near(&text[i + c.len_utf8()..]) || before(&text[..i]))
+}
+
+/// What a page says it costs: its totals where it has any, or else its amounts.
+fn amounts(roots: &[Node]) -> Vec<String> {
+    let (mut all, mut before, mut out) = (Vec::new(), String::new(), Vec::new());
+    roots.iter().for_each(|r| lines(r, 0, true, None, &mut all));
+    for (_, n) in all.iter().filter(|(_, n)| !n.editable) {
+        let Some(t) = n.name.as_deref().or(n.value.as_deref()).map(str::trim).filter(|t| !t.is_empty()) else { continue };
+        if has_money(t) && t.chars().count() <= 200 {
+            // "Total" and "$31.20" are often two texts side by side.
+            let alone = !t.chars().any(char::is_alphabetic) && !before.is_empty() && before.chars().count() <= 40 && !has_money(&before);
+            let line = if alone { format!("{}: {t}", before.trim_end_matches(':')) } else { t.to_owned() };
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+        before = t.to_owned();
+    }
+    let total = |l: &String| l.to_lowercase().contains("total");
+    if out.iter().any(total) {
+        out.retain(total);
+    }
+    out
+}
+
 /// What a ref names, from the snapshot it came from (acting on it checks it's still that).
 pub(crate) fn target(r: &str) -> Option<crate::chats::Target> {
     let (pid, _, kept) = resolve(r).ok()?;
@@ -635,6 +723,25 @@ mod tests {
         assert_eq!(parse_ref("@e12"), None);
         assert_eq!(parse_ref("@k3f9:e0"), None);
         assert_eq!(parse_ref("@:e3"), None);
+    }
+
+    #[test]
+    fn the_final_version_is_whats_filled_in_and_what_it_costs() {
+        let field = |role: &str, name: Option<&str>, value: &str| Node { editable: true, value: Some(value.into()), ..node(role, name, Some(0), vec![]) };
+        let secret = Node { secret: true, ..field("passwordfield", Some("Password"), "hunter2") };
+        // A page's own editor often has its text inside it.
+        let editor = Node { editable: true, ..node("textarea", None, Some(0), vec![node("text", Some("Running"), None, vec![]), node("text", Some("late"), None, vec![])]) };
+        let mail = [node("window", Some("Lunch"), None, vec![
+            node("group", None, None, vec![field("textfield", Some("To:"), "Sam")]), field("textfield", Some("Subject:"), "Lunch"), field("textfield", Some("Cc:"), " "),
+            field("textfield", Some("smart search field"), "example.com"), field("searchfield", None, "sam"), secret, field("textfield", Some("Security code"), "123"),
+            field("textfield", Some("Card number"), "4242 4242 4242 4242"), field("textfield", Some("Phone"), "555 0100"), editor,
+        ])];
+        assert_eq!(filled_in(&mail), ["To: Sam", "Subject: Lunch", "Card number: ends in 4242", "Phone: 555 0100", "Text: Running late"]);
+        let text = |t: &str| node("text", Some(t), None, vec![]);
+        let shop = |more: Vec<Node>| [node("webarea", Some("Basket"), None, vec![text("Mug"), text("$12.00"), text("Shipping: 5 €")].into_iter().chain(more).collect())];
+        assert_eq!(amounts(&shop(vec![])), ["Mug: $12.00", "Shipping: 5 €"]);
+        assert_eq!(amounts(&shop(vec![text("Order total:"), text("$17.00"), text("Order total:"), text("$17.00")])), ["Order total: $17.00"]);
+        assert!(has_money("US$ 5") && has_money("5,00 €") && !has_money("$HOME") && !has_money("5 items"));
     }
 
     #[test]

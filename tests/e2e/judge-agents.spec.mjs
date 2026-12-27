@@ -260,3 +260,88 @@ it('an agent signed in at /mcp is held the same way, and its log never has what 
   expect(log).not.toContain('hunter2');
   expect(host.cli('agents', 'verify')).toMatch(/intact/);
 });
+
+const order = (host, o) => fetch(`${host.base}/agent/v1/live`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${host.token}` }, body: JSON.stringify(o) }).then((r) => r.json());
+/** The questions the live card shows, from the start of its stream. */
+async function askList(host) {
+  const stop = new AbortController();
+  const r = await fetch(`${host.base}/agent/v1/live`, { headers: { authorization: `Bearer ${host.token}` }, signal: stop.signal });
+  const { value } = await r.body.getReader().read();
+  stop.abort();
+  const b = Buffer.from(value);
+  return JSON.parse(b.subarray(5, 4 + b.readUInt32BE(0)).toString()).asks;
+}
+const LOOK = 'used the computer since you last looked';
+
+for (const by of [[], ['--by', 'chat']]) {
+  it(`the person takes over: the rest of the list is dropped${by.length ? ", in Glass's own chats too" : ', and the agent looks before it goes on'}`, async ({ host, mac }) => {
+    const agent = await agentOn(host, ...by);
+    mac.show({ there: button('Reply') });
+    await host.clearInput();
+    const list = agent.tool('batch', { steps: [{ tool: 'click', ...AT }, { tool: 'pause', ms: 2000 }, { tool: 'type_text', text: 'late' }, { tool: 'press_keys', keys: 'return' }] });
+    await expect.poll(() => downs(host)).toBe(1);
+    await order(host, { do: 'click', x: 0.5, y: 0.5 });
+    const r = await list;
+    expect(r.ok).toBe(false);
+    expect(r.text).toContain('1. click: done');
+    expect(r.text).toContain(LOOK);
+    expect(r.text).toContain("steps 4–4 weren't run");
+    const { events } = await host.input();
+    expect(events.filter((e) => e.t === 'keydown' || e.t === 'text')).toEqual([]);
+    expect(await downs(host), "the agent's, then the person's").toBe(2);
+    if (!by.length) {
+      expect((await agent.tool('click', AT)).text, 'not without looking').toContain(LOOK);
+      expect((await agent.tool('screenshot')).ok).toBe(true);
+    }
+    expect((await agent.tool('click', AT)).ok).toBe(true);
+    expect(await downs(host)).toBe(3);
+    agent.close();
+  });
+}
+
+it('"Your turn": the person does it, says Done, and the agent has to look first', async ({ agent, host, card, mac }) => {
+  mac.show({ there: button('Reply') });
+  expect((await agent.tool('screenshot')).ok).toBe(true);
+  await host.clearInput();
+  const help = agent.tool('request_help', { message: 'Sign in to the shop' });
+  await expect(card).toContainText('Your turn');
+  const [ask] = await askList(host);
+  expect((await order(host, { do: 'done', id: ask.id })).ok).toBe(true);
+  expect((await help).text).toContain('look (screenshot or snapshot) before');
+  await expect(card).toHaveCount(0);
+  // Opening something is no way around it.
+  for (const [name, args] of [['click', AT], ['open', { app: 'Mail' }]]) expect((await agent.tool(name, args)).text).toContain(LOOK);
+  expect(await everything(host)).toBe(0);
+  expect((await agent.tool('screenshot')).ok).toBe(true);
+  expect((await agent.tool('click', AT)).ok).toBe(true);
+});
+
+it("Done is no yes: a step that waits for one goes on waiting", async ({ agent, host, card }) => {
+  await host.clearInput();
+  const step = agent.tool('click', AT);
+  await expect(card).toHaveCount(1);
+  const [ask] = await askList(host);
+  expect((await order(host, { do: 'done', id: ask.id })).error).toContain('Answer that in Glass');
+  await expect(card).toHaveCount(1);
+  expect(await everything(host)).toBe(0);
+  await card.getByRole('button', { name: "Don't" }).click();
+  expect((await step).ok).toBe(false);
+});
+
+it('a question shows the final version, and a yes is for that version only', async ({ agent, host, card, mac }) => {
+  await host.clearInput();
+  const version = ['To: Sam', 'Message: Running ten minutes late'];
+  mac.show({ version });
+  const step = agent.tool('click', AT);
+  for (const line of version) await expect(card).toContainText(line);
+  mac.show({ version: ['To: Everyone', version[1]] });
+  await card.getByRole('button', { name: 'Allow' }).click();
+  expect((await step).text).toContain('has changed since they were asked');
+  expect(await everything(host)).toBe(0);
+  // Asked anew, about what it is now.
+  const again = agent.tool('click', AT);
+  await expect(card).toContainText('To: Everyone');
+  await card.getByRole('button', { name: 'Allow' }).click();
+  expect((await again).ok).toBe(true);
+  expect(await downs(host)).toBe(1);
+});

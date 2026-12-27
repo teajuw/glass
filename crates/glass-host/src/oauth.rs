@@ -1907,9 +1907,10 @@ async fn run_tool(g: &Grant, name: &str, args: &Value) -> Result<Vec<Value>, Str
     }
     let args = &args;
     // One tool call counts once against the hour, its follow-up screenshot included.
-    let act = |v: Value, charge: bool| async move {
+    let act = |v: Value, charge: bool, first: bool, batch: bool| async move {
         let action: crate::computer::Action = serde_json::from_value(v).map_err(|e| e.to_string())?;
-        crate::computer::act_as(g, action, charge).await.map_err(|e| e.0)
+        let part = crate::computer::Part { who: g.id.clone(), first, batch, chat: false };
+        crate::computer::act_in(part, action, |a| crate::computer::act_as(g, a, charge)).await.map_err(|e| e.0)
     };
     let plan = crate::mcp::plan(name, args)?;
     // Before any of it runs, a whole batch included.
@@ -1920,11 +1921,11 @@ async fn run_tool(g: &Grant, name: &str, args: &Value) -> Result<Vec<Value>, Str
             Ok(crate::mcp::displays_content(&v))
         }
         Step::Act { action, show, after, display } => {
-            let v = act(action, true).await?;
+            let v = act(action, true, true, false).await?;
             let mut out = crate::mcp::show(show, &v);
             if after {
-                let _ = act(crate::mcp::wait_after(&display, &v), false).await;
-                let shot = act(json!({ "action": "screenshot", "display": display }), false).await?;
+                let _ = act(crate::mcp::wait_after(&display, &v), false, false, false).await;
+                let shot = act(json!({ "action": "screenshot", "display": display }), false, false, false).await?;
                 out.extend(crate::mcp::show(Show::Shot, &shot));
             }
             Ok(out)
@@ -1932,7 +1933,7 @@ async fn run_tool(g: &Grant, name: &str, args: &Value) -> Result<Vec<Value>, Str
         Step::Batch { steps, after } => {
             use crate::mcp::{BatchStep, batch_line, batch_report};
             let (total, mut lines, mut last, mut shown) = (steps.len(), Vec::new(), Value::Null, Value::Null);
-            let mut charge = true;
+            let (mut charge, mut first) = (true, true);
             for (i, step) in steps.into_iter().enumerate() {
                 match step {
                     BatchStep::Pause(d) => {
@@ -1940,8 +1941,9 @@ async fn run_tool(g: &Grant, name: &str, args: &Value) -> Result<Vec<Value>, Str
                         lines.push(format!("{}. pause: {} ms", i + 1, d.as_millis()));
                     }
                     // The batch counts once against the hour, like one call.
-                    BatchStep::Act { tool, action, show, display } => match act(action, std::mem::take(&mut charge)).await {
+                    BatchStep::Act { tool, action, show, display } => match act(action, std::mem::take(&mut charge), first, true).await {
                         Ok(v) => {
+                            first &= crate::mcp::looks_only(&tool);
                             lines.push(batch_line(i, &tool, show, &v));
                             if !display.is_null() {
                                 shown = display;
@@ -1954,8 +1956,8 @@ async fn run_tool(g: &Grant, name: &str, args: &Value) -> Result<Vec<Value>, Str
             }
             let mut out = batch_report(lines, &last, None)?;
             if after {
-                let _ = act(crate::mcp::wait_after(&shown, &last), false).await;
-                let shot = act(json!({ "action": "screenshot", "display": shown }), false).await?;
+                let _ = act(crate::mcp::wait_after(&shown, &last), false, false, false).await;
+                let shot = act(json!({ "action": "screenshot", "display": shown }), false, false, false).await?;
                 out.extend(crate::mcp::show(Show::Shot, &shot));
             }
             Ok(out)

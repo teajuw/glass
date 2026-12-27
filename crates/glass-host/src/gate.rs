@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::computer::{Answer, Refused, may_act};
+use crate::computer::{Answer, Refused, may_act, may_act_on_a_yes};
 use crate::grants::{Actor, Grant};
 
 /// How long a call waits for the person before it says that they haven't answered.
@@ -34,8 +34,10 @@ const MOST_QUESTIONS: usize = 12;
 const OWN_CLICK_MS: u64 = 3000;
 /// How often the screen may be another one before a yes is given up.
 const MOST_MISSES: u8 = 3;
-/// The most of a step's text that a question shows.
+/// The most of a step's text, or of one line of the final version, that a question shows.
 const SHOWN: usize = 600;
+/// The most lines of the final version that a question shows.
+const MOST_LINES: usize = 10;
 
 /// Who wants to act.
 pub(crate) struct Who {
@@ -69,10 +71,13 @@ impl Who {
     }
 }
 
-/// What the person saw when they were asked: the step in words, and what was in front.
+/// What the person saw when they were asked: the step in words, what it's about to send or buy,
+/// and what was in front.
 #[derive(Clone, Debug, PartialEq)]
 struct Sight {
     steps: Vec<String>,
+    /// The final version, in full: who it goes to, what it says, how much. `None`: can't be read.
+    version: Option<Vec<String>>,
     place: Option<String>,
 }
 
@@ -260,10 +265,16 @@ fn plainly(tool: &str, args: &Value) -> String {
     }
 }
 
-fn sight(tool: &str, args: &Value, steps: Vec<String>, place: Option<String>) -> Sight {
-    // "Use drag" says less than the call does.
+/// The steps, or the call itself where they say less.
+fn said(tool: &str, args: &Value, steps: Vec<String>) -> Vec<String> {
     let known = steps.last().is_some_and(|s| *s != format!("Use {tool}") && s != "Click somewhere");
-    Sight { steps: if known { steps } else { vec![plainly(tool, args)] }, place }
+    if known { steps } else { vec![plainly(tool, args)] }
+}
+
+async fn sight(tool: &str, args: &Value, steps: Vec<String>) -> Sight {
+    let steps = said(tool, args, steps);
+    let version = if matches!(tool, "click" | "press" | "press_keys") { crate::chats::version(&steps.join(" ")).await } else { Some(Vec::new()) };
+    Sight { steps, version, place: crate::chats::place().await }
 }
 
 const WAITING: &str = "The person hasn't answered yet, so this step hasn't happened. Do nothing else on the computer: call the same tool again with the same arguments to go on. Don't try another way.";
@@ -277,16 +288,23 @@ pub(crate) async fn check(who: &Who, tool: &str, args: &Value) -> Result<(), Str
     if free(tool) {
         return Ok(());
     }
-    crate::grants::ACTOR.scope(who.actor(), checked(who, tool, args)).await.map_err(|r| r.0)
+    let step = crate::computer::as_step(&who.id, opens(tool, args), checked(who, tool, args));
+    crate::grants::ACTOR.scope(who.actor(), step).await.map_err(|r| r.0)
+}
+
+/// Whether a call starts by opening something: that doesn't go by what was on the screen.
+fn opens(tool: &str, args: &Value) -> bool {
+    let first = args["steps"].as_array().into_iter().flatten().filter_map(|s| s["tool"].as_str()).find(|t| *t != "pause" && !crate::mcp::looks_only(t));
+    tool == "open" || (tool == "batch" && first == Some("open"))
 }
 
 async fn checked(who: &Who, tool: &str, args: &Value) -> Result<(), Refused> {
     let (args, call) = call_of(tool, args);
-    may_act(false).await?;
+    may_act_on_a_yes().await?;
     if let Some(no) = book(|b| b.find(&who.id, &call).filter(|h| matches!(h.state, State::No(_))).map(|h| h.sight.clone())) {
         let steps = crate::chats::look_again(tool, &args).await;
         // The same call can be another step by now: something else is at that point.
-        if sight(tool, &args, steps, crate::chats::place().await) != no {
+        if sight(tool, &args, steps).await != no {
             book(|b| b.held.retain(|h| h.who != who.id || h.call != call || !matches!(h.state, State::No(_))));
         }
     }
@@ -296,6 +314,8 @@ async fn checked(who: &Who, tool: &str, args: &Value) -> Result<(), Refused> {
     if book(|b| b.waiting(&who.id)) {
         return Err(Refused("Another step of yours is still waiting for the person. Do nothing else on the computer until it's answered: call that step again with the same arguments.".into()));
     }
+    // Not a step the person was asked about: one planned before they used the computer goes no further.
+    may_act(false).await?;
     off_limits(tool, &args).await?;
     let review = crate::chats::review(tool, &args, "(not known)").await;
     if !review.ask {
@@ -314,7 +334,7 @@ async fn checked(who: &Who, tool: &str, args: &Value) -> Result<(), Refused> {
             "Nothing in this batch ran: a step in it may need the person's yes{which}. Send the steps before it as a batch, then that step in a call of its own. Harmless steps go ahead without a question."
         )));
     }
-    let seen = sight(tool, &args, review.steps, crate::chats::place().await);
+    let seen = sight(tool, &args, review.steps).await;
     let text = question(&who.name, &seen);
     let posted = book(|b| {
         // Two calls at once: one question.
@@ -341,8 +361,17 @@ async fn checked(who: &Who, tool: &str, args: &Value) -> Result<(), Refused> {
 }
 
 fn question(name: &str, seen: &Sight) -> String {
-    let place = seen.place.as_ref().map(|p| format!(" In front: {p}.")).unwrap_or_default();
-    format!("{name} wants to do this: {}.{place}", cut(&seen.steps.join(", then ")))
+    let step = cut(&seen.steps.join(", then "));
+    let place = seen.place.as_ref().map(|p| format!("In front: {p}.")).unwrap_or_default();
+    match seen.version.as_deref() {
+        Some(version) if !version.is_empty() => {
+            let lines: Vec<String> = version.iter().take(MOST_LINES).map(|l| cut(l)).collect();
+            let more = version.len().saturating_sub(MOST_LINES);
+            let more = if more > 0 { format!("\n… and {more} more") } else { String::new() };
+            format!("{name} wants to do this: {step}.\n{}{more}\n{place}", lines.join("\n")).trim_end().into()
+        }
+        _ => format!("{name} wants to do this: {step}. {place}").trim_end().into(),
+    }
 }
 
 /// Waits a while for the answer to a held step, and lets it through on a yes.
@@ -370,12 +399,18 @@ async fn settle(who: &Who, tool: &str, args: &Value, call: &str) -> Result<(), R
     };
     let again = async {
         // They may have used this computer to answer, and it must not be stopped by now.
-        may_act(false).await?;
+        may_act_on_a_yes().await?;
+        crate::computer::saw(&who.id, epoch_ms());
         off_limits(tool, args).await?;
         let steps = crate::chats::look_again(tool, args).await;
-        let now = sight(tool, args, steps, crate::chats::place().await);
+        let now = sight(tool, args, steps).await;
         if now != yes.sight {
             yes.missed += 1;
+            // Another text, person or amount is another thing to say yes to.
+            if now.version.is_some() && now.steps == yes.sight.steps && now.place == yes.sight.place {
+                yes.missed = MOST_MISSES;
+                return Err(Refused("The person said yes, but what this would send or buy has changed since they were asked, so it hasn't happened. Look at the screen. If it's what they want, call the same tool again: they'll be asked about the new version.".into()));
+            }
             let place = yes.sight.place.as_deref().unwrap_or("what was in front");
             return Err(Refused(format!("The person said yes, but the screen has changed since they were asked, so this step hasn't happened. Bring back {place} with `open`, then call the same tool again.")));
         }
@@ -425,7 +460,7 @@ mod tests {
     use super::*;
 
     fn held(question: u64, who: &str, call: &str) -> Held {
-        let sight = Sight { steps: vec!["Click button \"Send\"".into()], place: None };
+        let sight = Sight { steps: vec!["Click button \"Send\"".into()], version: None, place: None };
         Held { question, who: who.into(), call: call.into(), sight, state: State::Waiting, missed: 0, until: Instant::now() + ASK_WAIT }
     }
     fn yes() -> Option<Answer> {
@@ -480,16 +515,27 @@ mod tests {
 
     #[test]
     fn a_question_says_the_whole_step_or_how_much_is_missing() {
-        let seen = Sight { steps: vec!["Click button \"Send\"".into()], place: Some("Mail".into()) };
+        let mut seen = Sight { steps: vec!["Click button \"Send\"".into()], version: None, place: Some("Mail".into()) };
         assert_eq!(question("Claude", &seen), "Claude wants to do this: Click button \"Send\". In front: Mail.");
+        seen.version = Some(vec!["To: Sam".into(), "Message: Running late".into()]);
+        assert_eq!(question("Claude", &seen), "Claude wants to do this: Click button \"Send\".\nTo: Sam\nMessage: Running late\nIn front: Mail.");
+        seen.version = Some(vec!["Amount: $1".into(); 12]);
+        assert!(question("Claude", &seen).contains("\n… and 2 more\nIn front"));
         let long = plainly("run_command", &json!({"command": "x".repeat(2000)}));
         assert!(cut(&long).ends_with("(2015 characters in all)"), "{}", cut(&long));
         // Typed where nobody can tell what it is: how much, not what.
         assert!(!plainly("type_text", &json!({"text": "hunter2"})).contains("hunter2"));
         // The step's own words win over the call's.
-        let s = sight("click", &json!({"x": 1, "y": 1}), vec!["Click button \"Buy\"".into()], None);
-        assert_eq!(s.steps, ["Click button \"Buy\""]);
-        assert!(sight("drag", &json!({"from_x": 1}), vec!["Use drag".into()], None).steps[0].starts_with("Drag from 1"));
+        let s = said("click", &json!({"x": 1, "y": 1}), vec!["Click button \"Buy\"".into()]);
+        assert_eq!(s, ["Click button \"Buy\""]);
+        assert!(said("drag", &json!({"from_x": 1}), vec!["Use drag".into()])[0].starts_with("Drag from 1"));
+    }
+
+    #[test]
+    fn a_call_that_opens_something_first_starts_anew() {
+        assert!(opens("open", &json!({"app": "Notes"})) && !opens("click", &json!({"x": 1})));
+        let batch = |first: &str| opens("batch", &json!({"steps": [{"tool": "snapshot"}, {"tool": "pause"}, {"tool": first}, {"tool": "open"}]}));
+        assert!(batch("open") && !batch("press_keys"));
     }
 
     #[test]
