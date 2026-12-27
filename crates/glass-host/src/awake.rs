@@ -85,7 +85,7 @@ pub fn request(minutes: u32, why: &str) -> Result<Value, String> {
             held.asked = true;
             tokio::spawn(async move {
                 let text = format!("Keep this computer's screen on for {minutes} minutes, so it doesn't lock?{}", if why.is_empty() { String::new() } else { format!(" For: {why}") });
-                let answer = crate::computer::ask_owner("confirm", &text, None, ASK_FOR).await;
+                let answer = crate::gate::ask(&text, ASK_FOR).await;
                 let mut held = HELD.lock().unwrap();
                 held.asked = false;
                 match answer {

@@ -15,7 +15,7 @@ Glass's own chats look at each step and ask only before what can't be undone. A 
 
 ## Limits
 
-- **Claude mustn't say yes for the person.** The live card has no Allow button. A yes from the Mac's own screen doesn't count within 3 seconds of an agent's input through Glass.
+- **Claude mustn't say yes for the person.** The live card has no Allow button. A yes from the Mac's own screen doesn't count within 3 seconds of an agent's input through Glass. The question about keeping the screen on has the same rule.
 - That doesn't cover everything. Claude's own computer use doesn't go through Glass, so a click it makes on Allow looks like the person's. So does anything that can run commands on the Mac: it can use the owner's token, or `glass mcp --by person`. A separate account for agents is the answer to both.
 - It's a filter that goes by what apps say about themselves and by a model's judgment. Both can be wrong.
 - Mac only. On Windows and Linux agents are told to use `confirm`, as before.

@@ -99,9 +99,11 @@ struct Book {
     held: Vec<Held>,
     /// Who asked, and when.
     asked: Vec<(String, Instant)>,
+    /// Other questions an agent mustn't answer by itself ([`ask`]).
+    others: Vec<u64>,
 }
 
-static BOOK: Mutex<Book> = Mutex::new(Book { held: Vec::new(), asked: Vec::new() });
+static BOOK: Mutex<Book> = Mutex::new(Book { held: Vec::new(), asked: Vec::new(), others: Vec::new() });
 
 fn book<R>(f: impl FnOnce(&mut Book) -> R) -> R {
     let mut b = BOOK.lock().unwrap();
@@ -170,7 +172,20 @@ pub(crate) fn acted() {
 
 /// Whether a yes to `question`, from this computer's own screen, may be an agent's own click.
 pub(crate) fn may_be_its_own(question: u64) -> bool {
-    epoch_ms().saturating_sub(ACTED_AT.load(Ordering::Relaxed)) < OWN_CLICK_MS && book(|b| b.held.iter().any(|h| h.question == question))
+    epoch_ms().saturating_sub(ACTED_AT.load(Ordering::Relaxed)) < OWN_CLICK_MS && book(|b| b.others.contains(&question) || b.held.iter().any(|h| h.question == question))
+}
+
+/// Asks the owner yes or no about something an agent wants, with the same care that the yes
+/// isn't the agent's own click. `None`: nobody answered.
+pub(crate) async fn ask(text: &str, wait: Duration) -> Option<Answer> {
+    let (id, reply) = book(|b| {
+        let (id, reply) = crate::computer::post_ask("confirm", text, None);
+        b.others.push(id);
+        (id, reply)
+    });
+    let answer = crate::computer::collect(id, reply, wait).await;
+    book(|b| b.others.retain(|q| *q != id));
+    answer
 }
 
 /// The owner stopped agents: what they had said yes to is off.

@@ -194,6 +194,21 @@ it("an agent's own click on Allow isn't a yes", async ({ agent, host, card, page
   other.close();
 });
 
+it("an agent's own click on Allow doesn't keep the screen on either", async ({ agent, host, card, page, mac }) => {
+  mac.show({ there: button('Reply') });
+  const order = (o) => fetch(`${host.base}/agent/v1/live`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${host.token}` }, body: JSON.stringify(o) }).then((r) => r.json());
+  expect((await order({ do: 'awake', minutes: 30, why: 'a long job' })).awake).toBe('asked');
+  await expect(card).toContainText('screen on for 30 minutes');
+  expect((await agent.tool('click', AT)).ok).toBe(true);
+  await card.getByRole('button', { name: 'Allow' }).click();
+  await page.waitForTimeout(600);
+  await expect(card, 'still up').toHaveCount(1);
+  expect((await order({ do: 'state' })).awake).toBeNull();
+  await quiet(page);
+  await card.getByRole('button', { name: 'Allow' }).click();
+  await expect.poll(async () => (await order({ do: 'state' })).awake).toBeGreaterThan(0);
+});
+
 it("the person's own clicks, and Glass's own chats, aren't looked at here", async ({ host, card }) => {
   await host.clearInput();
   for (const by of ['person', 'chat']) {
