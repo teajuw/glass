@@ -1,7 +1,7 @@
 // How fast the live card is: a few numbers to take on every version and improve on.
 // The real card, its server and a test-mode Glass (a drawn screen, no capture, no real input),
 // over a line with the delay and speed of a home network or of one far away. See card.md.
-//   node bench/card.mjs [--link home,away] [--repo <another checkout>] [--save "what changed"]
+//   node bench/card.mjs [--link home,away] [--repo <another checkout>] [--page <picture>] [--save "what changed"]
 
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,19 +12,20 @@ import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
+import { inflateSync } from 'node:zlib';
 
-const { values: opt } = parseArgs({ options: { link: { type: 'string', default: 'home,away' }, repo: { type: 'string' }, save: { type: 'string' } } });
+const { values: opt } = parseArgs({ options: { link: { type: 'string', default: 'home,away' }, repo: { type: 'string' }, page: { type: 'string' }, save: { type: 'string' } } });
 const HERE = import.meta.dirname, REPO = resolve(opt.repo ?? join(HERE, '..')), CARD = join(REPO, 'claude-card');
 const GLASS = resolve(process.env.GLASS_BIN ?? join(REPO, 'target/release/glass-host'));
 const HISTORY = join(HERE, 'card-history.jsonl');
-const SIZE = '1280x800', FPS = 60, WATCH_MS = 6000, OPENS = 5, CLICKS = 15, STEPS = 5;
+const [WIDTH, HEIGHT] = [1280, 800], FPS = 60, WATCH_MS = 6000, OPENS = 5, CLICKS = 15, STEPS = 5;
 
 /** Round trip in ms, and Mbps from the Mac. Fixed, so that runs compare. */
 const LINKS = { home: { rtt: 10, mbps: 100 }, away: { rtt: 80, mbps: 10 } };
 /** What's reported: its name, whether more is better, and the smallest change worth a mention. */
 const MEASURES = {
   open: ['Opening: asked for, until the first picture (ms)', false, 40],
-  see: ['Click until you see it (ms)', false, 12],
+  see: ['Click until you see it (ms)', false, 18],
   reach: ['Click until the Mac has it (ms)', false, 5],
   delay: ['Screen delay, typical (ms)', false, 8],
   worst: ['Screen delay, worst 1 in 20 (ms)', false, 20],
@@ -59,15 +60,31 @@ function line(port, { rtt, mbps }) {
   const QUEUE_MS = 200;
   const carry = (from, to, perMs) => {
     let free = 0; // when the line has sent what it was given
+    const queue = []; // timers of different lengths can go off out of order: each sends the oldest
     from.on('data', (d) => {
       free = Math.max(now(), free) + d.length / perMs;
       const wait = free - now();
-      setTimeout(() => to.writable && to.write(d), wait + rtt / 2);
+      queue.push(d); setTimeout(() => { const first = queue.shift(); if (to.writable) to.write(first); }, wait + rtt / 2);
       if (wait > QUEUE_MS) { from.pause(); setTimeout(() => from.resume(), wait - QUEUE_MS); }
     });
-    from.on('close', () => setTimeout(() => to.destroy(), rtt / 2)); from.on('error', () => {}); from.setNoDelay(true);
+    from.on('close', () => setTimeout(() => to.destroy(), Math.max(0, free - now()) + rtt / 2)); from.on('error', () => {}); from.setNoDelay(true);
   };
   return net.createServer((near) => { const far = net.connect(port, '127.0.0.1'); carry(near, far, Infinity); carry(far, near, (mbps * 1e6) / 8 / 1000); });
+}
+
+/** What's on the Mac: a sheet of numbers beside some writing in a window, over a soft picture. Drawn at twice the size and made smaller, as Glass does with a sharp screen. */
+async function desktop(browser, file) {
+  const words = 'the screen shows what the agent did and when it was done so the person can follow along without asking'.split(' '), cells = (r) => Array.from({ length: 7 }, (_, c) => `<td>${c ? (r * 37 * c % 9973) / 10 : `Row ${r}`}</td>`).join('');
+  const page = await browser.newPage({ viewport: { width: WIDTH * 2, height: HEIGHT * 2 } });
+  await page.setContent(`<style>body{margin:0;zoom:2;font:14px/1.5 sans-serif}main{height:${HEIGHT}px;position:relative;background:radial-gradient(at 30% 20%,#f7a,transparent 60%),radial-gradient(at 80% 70%,#48f,transparent 60%),linear-gradient(160deg,#324,#f96)}div{position:absolute;box-sizing:border-box;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 20px 60px #0008}table{border-collapse:collapse;font-size:12px}td{border:1px solid #ccc;width:76px;padding:1px 6px}</style>
+    <main><div style="left:60px;top:50px;width:600px;height:680px"><table>${Array.from({ length: 40 }, (_, r) => `<tr>${cells(r)}</tr>`).join('')}</table></div><div style="left:700px;top:110px;width:500px;height:560px;padding:24px;background:#1e1e1e;color:#ddd">${Array.from({ length: 260 }, (_, i) => words[(i * 7 + i * i) % words.length]).join(' ')}</div></main>`);
+  const big = (await page.screenshot()).toString('base64');
+  const small = await page.evaluate(async ([big, w, h]) => {
+    const i = new Image(); i.src = `data:image/png;base64,${big}`; await i.decode();
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { alpha: false }); x.imageSmoothingQuality = 'high'; x.drawImage(i, 0, 0, w, h);
+    return c.toDataURL('image/png').split(',')[1];
+  }, [big, WIDTH, HEIGHT]);
+  await page.close(); writeFileSync(file, Buffer.from(small, 'base64'));
 }
 
 /** In the card's page: notes when each picture was drawn, and when the Mac made it. `ahead`: this clock minus the Mac's. */
@@ -82,7 +99,7 @@ const probe = (ahead) => `(() => { ${readFileSync(join(HERE, '../web/bench.js'),
   };
 })()`;
 
-async function measure(name, link, browser, hostPage) {
+async function measure(link, browser, hostPage, screenshot) {
   const dir = mkdtempSync(join(os.tmpdir(), 'card-bench-')), ends = [() => rmSync(dir, { recursive: true, force: true })];
   try {
     // The Mac: text scrolling by, the hardest ordinary thing to send. A judge that says "go" at once.
@@ -91,7 +108,7 @@ async function measure(name, link, browser, hostPage) {
     const spare = net.createServer(), port = await listen(spare); await new Promise((r) => spare.close(r));
     const env = { ...process.env, GLASS_CONFIG_DIR: dir, GLASS_CODEX_PATH: '/nonexistent', GLASS_TEST_OS: 'macos' };
     const mac = spawn(GLASS, ['--test', '--http-port', `${port}`, '--wt-port', `${port + 1}`, '--log-dir', dir, '--downloads-dir', dir, '--fps', `${FPS}`, '--bind', '127.0.0.1'],
-      { env: { ...env, GLASS_TEST_SCREEN: screen, GLASS_TEST_BENCH: 'scroll', GLASS_TEST_SIZE: SIZE }, stdio: 'ignore' });
+      { env: { ...env, GLASS_TEST_SCREEN: screen, GLASS_TEST_BENCH: 'scroll', GLASS_TEST_SIZE: `${WIDTH}x${HEIGHT}`, GLASS_TEST_PAGE: screenshot }, stdio: 'ignore' });
     ends.push(() => mac.kill());
     await until('Glass starts', () => existsSync(join(dir, 'status.json')));
     const base = `http://127.0.0.1:${port}`, wire = line(port, link), far = await listen(wire); ends.push(() => wire.close());
@@ -149,7 +166,8 @@ async function measure(name, link, browser, hostPage) {
     out.delay = mid(delays); out.worst = at(delays, 0.95); out.fps = watched.length / (WATCH_MS / 1000); out.stall = Math.max(...gaps);
 
     // Claude's own steps, without the time it thinks.
-    out.look = mid(await inTurn(STEPS, () => timed(() => tool('screenshot'))));
+    let seen; out.look = mid(await inTurn(STEPS, () => timed(async () => { seen = await tool('screenshot'); })));
+    whole(seen.content.find((c) => c.type === 'image'));
     out.click = mid(await inTurn(STEPS, () => timed(() => tool('click', { x: 300, y: 200 }))));
 
     // The person's hand. "See it" is the first picture made after the Mac had the click, so it
@@ -178,6 +196,15 @@ async function measure(name, link, browser, hostPage) {
   } finally { for (const end of ends.reverse()) end(); }
 }
 
+/** A quick picture that can't be read is no gain. Unpacks it strictly: all of it, checksum included. */
+function whole({ data, mimeType }) {
+  if (mimeType !== 'image/png') throw new Error(`Claude gets ${mimeType} now: teach this test to check one.`);
+  const png = Buffer.from(data, 'base64'), parts = []; let i = 8;
+  while (i < png.length) { const n = png.readUInt32BE(i); if (png.toString('latin1', i + 4, i + 8) === 'IDAT') parts.push(png.subarray(i + 8, i + 8 + n)); i += n + 12; }
+  const size = (png.readUInt32BE(16) * 3 + 1) * png.readUInt32BE(20), got = inflateSync(Buffer.concat(parts)).length;
+  if (got !== size) throw new Error(`Claude's picture is cut short: ${got} of ${size} bytes.`);
+}
+
 async function inTurn(n, what) { const out = []; for (let i = 0; i < n; i++) out.push(await what()); return out; }
 
 const links = opt.link.split(','); for (const l of links) if (!LINKS[l]) throw new Error(`No link called ${l}: ${Object.keys(LINKS).join(', ')}`);
@@ -191,8 +218,9 @@ b.onupdatemodelcontext = async () => ({});
 b.oninitialized = async () => { await b.sendToolInput({ arguments: {} }); await b.sendToolResult(await (await fetch('/shown')).json()); };
 await b.connect(new PostMessageTransport(f.contentWindow, f.contentWindow)); f.src = document.body.dataset.card;` }, bundle: true, format: 'esm', write: false })).outputFiles[0].text;
 
-const browser = await chromium().launch(), results = {};
-try { for (const l of links) results[l] = await measure(l, LINKS[l], browser, hostPage); } finally { await browser.close(); }
+const browser = await chromium().launch(), results = {}, page = opt.page ? resolve(opt.page) : join(mkdtempSync(join(os.tmpdir(), 'card-page-')), 'page.png');
+if (!opt.page) await desktop(browser, page);
+try { for (const l of links) results[l] = await measure(LINKS[l], browser, hostPage, page); } finally { await browser.close(); }
 
 const machine = `${os.platform()} ${os.arch()}, ${os.cpus().length} x ${os.cpus()[0].model.replace(/\s+/g, ' ').trim()}`;
 const before = existsSync(HISTORY) ? readFileSync(HISTORY, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).findLast((r) => r.machine === machine) : undefined;
