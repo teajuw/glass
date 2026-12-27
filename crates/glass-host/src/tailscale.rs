@@ -14,7 +14,7 @@ pub(crate) fn cli() -> &'static str {
     const BUNDLED: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
     static CLI: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
     CLI.get_or_init(|| {
-        let on_path = std::process::Command::new("tailscale")
+        let on_path = command_for("tailscale")
             .arg("version")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -26,6 +26,22 @@ pub(crate) fn cli() -> &'static str {
             BUNDLED
         }
     })
+}
+
+/// Tells the Mac app's binary to be the command line. By itself it goes by things like `TERM`
+/// and `SHLVL`, which a background service doesn't have, and starts as the app: no answer.
+/// https://tailscale.com/docs/reference/tailscale-cli
+const BE_CLI: (&str, &str) = ("TAILSCALE_BE_CLI", "1");
+
+/// A `tailscale` command, which works the same from a terminal and from the background service.
+pub(crate) fn command() -> std::process::Command {
+    command_for(cli())
+}
+
+fn command_for(cli: &str) -> std::process::Command {
+    let mut c = std::process::Command::new(cli);
+    c.env(BE_CLI.0, BE_CLI.1);
+    c
 }
 
 /// How long a `tailscale` command may take. Startup waits on some of them, and the Mac
@@ -49,7 +65,7 @@ fn exited_ok(mut child: std::process::Child, limit: std::time::Duration) -> bool
 }
 
 async fn json(args: &[&str]) -> Result<Value> {
-    let run = tokio::process::Command::new(cli())
+    let run = tokio::process::Command::from(command())
         .args(args)
         .kill_on_drop(true)
         .output();
@@ -134,7 +150,7 @@ pub async fn self_login() -> Result<String> {
 /// for the child: a process that closes stdout and stays alive is killed and reaped.
 async fn self_login_within(limit: Duration) -> Result<String> {
     use tokio::io::AsyncReadExt;
-    let mut cmd = tokio::process::Command::new(cli());
+    let mut cmd = tokio::process::Command::from(command());
     #[cfg(windows)]
     crate::platform::no_window_tokio(&mut cmd);
     let mut child = cmd.args(["status", "--json"]).kill_on_drop(true)
@@ -278,7 +294,7 @@ pub async fn serves_https_to(port: u16) -> bool {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub async fn serve_https_to(port: u16) -> Result<()> {
     let target = format!("https+insecure://localhost:{port}");
-    let run = tokio::process::Command::new(cli())
+    let run = tokio::process::Command::from(command())
         .args(["serve", "--bg", &target])
         .kill_on_drop(true)
         .output();
@@ -363,7 +379,7 @@ pub enum Probe {
 /// Where this Mac stands with Tailscale, for `glass setup`.
 pub async fn probe() -> Probe {
     let Ok(status) = json(&["status", "--json"]).await else {
-        let installed = std::process::Command::new(cli())
+        let installed = command()
             .arg("version")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -413,7 +429,7 @@ pub async fn ensure_cert(
     // Longer than other commands: it may have to get a certificate from Let's Encrypt.
     // It prints the pair and Glass writes the files: the Mac App Store CLI is sandboxed, so
     // files it writes land in its own container, not where Glass asked (#172).
-    let run = tokio::process::Command::new(cli())
+    let run = tokio::process::Command::from(command())
         .args(["cert", "--cert-file", "-", "--key-file", "-"])
         .arg(&name)
         .kill_on_drop(true)
@@ -640,6 +656,21 @@ mod tests {
         assert_eq!(who(r#"{"UserProfile":{"LoginName":"ana@example.com"},"Node":{"Tags":["tag:server"]}}"#), None);
         assert_eq!(who(r#"{"UserProfile":{"LoginName":"tagged-devices"},"Node":{}}"#), None);
         assert_eq!(who(r#"{"Node":{}}"#), None);
+    }
+
+    /// Stands in for the Mac app's binary, which is only a command line where it's told so.
+    #[cfg(unix)]
+    #[test]
+    fn tailscale_answers_a_background_service_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("glass-tailscale-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("Tailscale");
+        std::fs::write(&app, "#!/bin/sh\n[ -n \"$TAILSCALE_BE_CLI$TERM$SHLVL\" ] || exit 1\n[ \"$TAILSCALE_BE_CLI\" = 1 ] && echo cli\n").unwrap();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = command_for(app.to_str().unwrap()).env_remove("TERM").env_remove("SHLVL").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "cli");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
