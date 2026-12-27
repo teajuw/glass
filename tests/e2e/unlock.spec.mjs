@@ -179,3 +179,18 @@ it('a guest can’t set it up, and one who only watches isn’t asked', async ({
   await expect(locked(guest.page)).toBeVisible();
   await expect(locked(watcher.page)).toHaveCount(0);
 });
+
+it('a passkey works on an iPhone, where Safari can’t read its key', async ({ browser, host }) => {
+  const { page, passkeys } = await open(browser, host.url());
+  // WebKit reads the key as the end of the authenticator data. With `prf`, extensions follow
+  // it, and it gives up: algorithm 0 and no key, though the data has both.
+  await page.evaluate(() => {
+    AuthenticatorAttestationResponse.prototype.getPublicKeyAlgorithm = () => 0;
+    AuthenticatorAttestationResponse.prototype.getPublicKey = () => null;
+  });
+  await setUp(page);
+  expect(await passkeys()).toHaveLength(1);
+  await post(host, '/test/locked?on=true');
+  await unlock(page);
+  await expect.poll(() => unlocks(host)).toBe(1);
+});

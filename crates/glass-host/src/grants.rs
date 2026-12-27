@@ -115,6 +115,9 @@ pub struct Store {
     /// Published to the internet with Tailscale Funnel (`glass agents public on`).
     #[serde(default)]
     pub public: bool,
+    /// The port it's published on; without one, 8443 (all there was before 443).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_port: Option<u16>,
     #[serde(default)]
     pub clients: Vec<Client>,
     #[serde(default)]
@@ -905,7 +908,7 @@ pub fn cli(action: &str, id: Option<&str>, json_out: bool) -> Result<()> {
                 if store.public
                     && let Some(host) = url.split("://").nth(1).and_then(|h| h.split([':', '/']).next())
                 {
-                    println!("Agents anywhere connect at https://{host}:{}/mcp", crate::oauth::FUNNEL_PORT);
+                    println!("Agents anywhere connect at {}", crate::oauth::public_url(host, store.public_port));
                 } else {
                     println!("To let agents outside your tailnet ask (Vercel, claude.ai): glass agents public on");
                 }
@@ -971,6 +974,11 @@ pub enum Target {
 /// The grant is still in force, as the store says now: agents on, and not revoked or over.
 fn in_force(store: &Store, id: &str, now: u64) -> bool {
     store.enabled && store.grants.iter().any(|x| x.id == id && x.live(now))
+}
+
+/// Whether the grant `id` still lets its agent in.
+pub fn live_now(id: &str) -> bool {
+    in_force(&load(), id, now())
 }
 
 /// An agent under a grant whose grant ended (while its action waited, or ran) goes no further:
@@ -1047,6 +1055,19 @@ pub fn frontmost_app() -> Option<String> {
 /// Glass can tell which app input reaches (and keep agents out of protected ones) here.
 pub fn app_guard_available() -> bool {
     cfg!(any(target_os = "macos", windows)) || crate::testmode::enabled()
+}
+
+/// Seconds since someone used this computer's own keyboard or mouse, if that can be told.
+pub fn local_input_age() -> Option<f64> {
+    if crate::testmode::enabled() {
+        return None;
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        crate::platform::front::local_input_age()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    None
 }
 
 /// Someone used this computer's own keyboard or mouse in the last few seconds.
@@ -1189,7 +1210,7 @@ mod tests {
     }
 
     fn store(clients: Vec<Client>, grants: Vec<Grant>) -> Store {
-        Store { enabled: true, public: false, clients, grants, links: Vec::new() }
+        Store { enabled: true, public: false, public_port: None, clients, grants, links: Vec::new() }
     }
 
     #[test]

@@ -16,7 +16,7 @@ pub fn viewing(on: bool) {
 fn apply() {
     static ORDER: Mutex<()> = Mutex::new(());
     let _one_at_a_time = ORDER.lock().unwrap();
-    crate::platform::screens_awake(VIEWING.load(Ordering::SeqCst) || crate::settings::load().keep_screens_on);
+    crate::platform::screens_awake(VIEWING.load(Ordering::SeqCst) || crate::awake::until().is_some() || crate::settings::load().keep_screens_on);
 }
 
 /// Follows `keep-screens-on` as it changes.

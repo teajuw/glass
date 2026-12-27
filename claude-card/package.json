@@ -1,0 +1,1 @@
+{"name":"claude-card","private":true,"type":"module","scripts":{"build":"node build.mjs","test":"node --test test/*.test.mjs","pack":"npm run build && mcpb pack dist my-mac-live.mcpb"},"dependencies":{"@anthropic-ai/mcpb":"^2.1.2","@modelcontextprotocol/client":"^2.6.0","@modelcontextprotocol/ext-apps":"^2.2.0","esbuild":"^0.28.2","ws":"^8.23.4","zod":"^4.6.7"}}

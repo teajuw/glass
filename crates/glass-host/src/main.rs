@@ -10,9 +10,11 @@ mod admin;
 mod agent_link;
 mod acl;
 mod approval;
+mod awake;
 mod chats;
 mod browse;
 mod camera;
+mod card;
 mod clips;
 mod codec;
 mod connlog;
@@ -23,6 +25,7 @@ mod damage;
 mod files;
 mod flow;
 mod forward;
+mod gate;
 mod grants;
 // Only the Linux GPU encoders (va_encode) use it.
 #[cfg(target_os = "linux")]
@@ -49,6 +52,7 @@ mod notify;
 mod now_playing;
 mod opus_audio;
 mod pcm;
+mod phone;
 mod oidc;
 mod origin;
 mod passkey;
@@ -250,6 +254,10 @@ enum Command {
         /// The token file to sign in with (default: this computer's).
         #[arg(long)]
         token_file: Option<PathBuf>,
+        /// Whose steps these are, when they needn't be looked at first: a person's own clicks
+        /// (`person`), or a chat in Glass, which looks at them itself (`chat`).
+        #[arg(long, hide = true, value_parser = ["person", "chat"])]
+        by: Option<String>,
     },
     /// Agents from anywhere (MCP over HTTP with OAuth, e.g. Vercel Connect or claude.ai):
     /// list the ones you approved, revoke them, install one for unattended use, or read
@@ -261,6 +269,20 @@ enum Command {
         id: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+    /// The live card in a Claude chat runs this: the screen as a stream (crate::card).
+    #[command(hide = true)]
+    Live {
+        /// Another computer running Glass, by its name in Glass.
+        #[arg(long)]
+        machine: Option<String>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+        /// One order as JSON: its answer on stdout, and no stream.
+        #[arg(long)]
+        order: Option<String>,
     },
     /// Restart the background service (viewers reconnect by themselves).
     Restart,
@@ -1155,8 +1177,9 @@ async fn async_main(args: Args) -> Result<()> {
             Ok(())
         }
         Some(Command::Feedback { message }) => send_feedback(&message.join(" ")),
-        Some(Command::Mcp { machine, url, token_file }) => mcp::run(url.clone(), machine.clone(), token_file.clone()),
+        Some(Command::Mcp { machine, url, token_file, by }) => mcp::run(url.clone(), machine.clone(), token_file.clone(), by.clone()),
         Some(Command::Agents { action, id, json }) => grants::cli(action, id.as_deref(), *json),
+        Some(Command::Live { machine, url, token_file, order }) => card::run(machine.clone(), url.clone(), token_file.clone(), order.as_deref()),
         Some(Command::Update) => update::run_cli(),
         Some(Command::Link { list: true, json, .. }) => list_passes(*json),
         Some(Command::Link { agent: true, json, .. }) => print_agent_link(*json),
@@ -1460,7 +1483,7 @@ async fn async_main(args: Args) -> Result<()> {
             if grants::load().public
                 && let Err(e) = oauth::publish(false)
             {
-                eprintln!("Couldn't stop publishing to agents with Tailscale Funnel ({e:#}); run: tailscale funnel --https=8443 off");
+                eprintln!("Couldn't stop publishing to agents with Tailscale Funnel ({e:#}); run: tailscale funnel --https={} off", crate::oauth::funnel_port());
             }
             // Nothing of Glass's stays in the way the lock screen opens.
             #[cfg(target_os = "macos")]
