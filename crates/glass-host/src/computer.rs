@@ -292,7 +292,8 @@ fn also_human() {
 
 /// When a person last used the computer, however they did.
 fn person_at() -> u64 {
-    if let Some(age) = crate::grants::local_input_age() {
+    // Tests say themselves when a person did something: whoever uses this computer meanwhile isn't it.
+    if let Some(age) = crate::grants::local_input_age().filter(|_| !cfg!(test)) {
         ALSO_HUMAN_AT.fetch_max(epoch_ms().saturating_sub((age * 1000.0) as u64), std::sync::atomic::Ordering::Relaxed);
     }
     let at = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Relaxed);
@@ -1461,6 +1462,17 @@ mod tests {
         DisplayInfo { id: 99, width: w, height: h, x: 0.0, y: 0.0, points_width: w as f64, points_height: h as f64, main: true, builtin: false }
     }
 
+    /// When a person last used the computer is one value for the whole program. Tests that set it,
+    /// or need it left alone, hold this, one at a time, and start with nobody having done anything.
+    async fn nobody_there() -> tokio::sync::MutexGuard<'static, ()> {
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let one = ONE.lock().await;
+        for at in [&HUMAN_AT, &ALSO_HUMAN_AT, &HANDED_AT] {
+            at.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        one
+    }
+
     #[test]
     fn stopped_stays_stopped_until_allowed() {
         let stopped = Status { paused: false, stopped: true };
@@ -1546,6 +1558,7 @@ mod tests {
 
     #[tokio::test]
     async fn looking_brings_an_agent_up_to_date_but_not_from_inside_a_batch() {
+        let _alone = nobody_there().await;
         let who = "own:up-to-date-test";
         let step = |starts| as_step(who, starts, false, async { up_to_date() });
         assert!(step(false).await.is_ok(), "its first");
@@ -1565,6 +1578,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_was_planned_before_a_restart_is_off() {
+        let _alone = nobody_there().await;
         let who = "own:restart-test";
         let step = |starts| as_step(who, starts, true, async { up_to_date() });
         assert!(step(false).await.is_err(), "it acted here before, and nothing is known of it");
@@ -1578,6 +1592,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_step_its_agent_gave_up_on_stays_undone() {
+        let _alone = nobody_there().await;
         let who = "own:gave-up-test";
         let held = |came| STEP.scope(Some(Step { who: who.into(), starts: false, before: false, came: Some(came) }), async { up_to_date() });
         let now = epoch_ms();
@@ -1590,6 +1605,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_that_only_ran_a_command_is_known() {
+        let _alone = nobody_there().await;
         let who = "own:command-test";
         let part = Part { who: who.into(), ..Part::default() };
         act_in(part, Action::Key { keys: "a".into() }, |_| async { Ok(json!({})) }).await.unwrap();
