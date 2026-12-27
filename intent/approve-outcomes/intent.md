@@ -19,6 +19,8 @@ Claude plans a list of clicks from what's on the screen, and Glass runs the list
 - Glass knows that someone used the Mac, not what they did. Bumping the mouse also costs Claude a look.
 - The final version is what the app says about its own fields. Where an app says little, the question shows only the button and the window, as before. Text that's not in a field isn't shown.
 - Claude decides what to do after it looks. Nothing checks that it still fits the request.
+- A connector's tool is known only by its name. One that sends under another name (a calendar event with guests, say) isn't always asked about in Auto.
+- In Auto, steps on the screen are Claude Code's own checker's to judge, not Glass's.
 
 ## Later, not here
 

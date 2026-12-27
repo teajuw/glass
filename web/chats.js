@@ -517,7 +517,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   function askCard(e) {
     const card = el('div', 'ask');
     asks.set(e.request, card);
-    card.append(el('strong', '', e.name === 'AskUserQuestion' ? `${agent().short} has a question` : `Allow ${e.name}?`));
+    card.append(el('strong', '', e.name === 'AskUserQuestion' ? `${agent().short} has a question` : e.question ?? `Allow ${e.name}?`));
     if (e.title && e.name !== 'AskUserQuestion') card.append(el('p', '', e.title));
     const id = current;
     const answer = (allow, extra = {}) => send$({ op: 'answer', id, request: e.request, allow, ...extra });

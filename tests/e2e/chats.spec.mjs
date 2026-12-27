@@ -189,6 +189,33 @@ test.describe('chats', () => {
     await expect(panel.locator('.chats-note.bad')).toHaveCount(0);
   });
 
+  for (const mode of ['default', 'auto', 'bypassPermissions']) {
+    it(`an email through a connector, in ${mode}: ${mode === 'bypassPermissions' ? 'full access still never asks' : 'the question shows who, what and the whole text'}`, async ({ page, host }) => {
+      const folder = realpathSync(mkdtempSync(join(tmpdir(), 'glass-chat-')));
+      await page.goto(host.url());
+      await expectVideo(page);
+      await toolbarClick(page, 'btn-chats');
+      const panel = page.locator('#chats');
+      await panel.locator('#chats-settings').click();
+      await panel.locator('#chats-cwd').fill(folder);
+      await panel.locator('.chats-mode').selectOption(mode);
+      await panel.locator('textarea').fill('email me something');
+      await panel.locator('textarea').press('Enter');
+      const ask = panel.locator('.ask');
+      if (mode !== 'bypassPermissions') {
+        await expect(ask).toContainText('Send message with Gmail?');
+        await expect(ask).not.toContainText('mcp__');
+        const text = await ask.locator('pre').textContent();
+        expect(text).toContain('To: me@example.com\nSubject: A little something\n\nBody:\nHi,\n');
+        expect(text.endsWith('\nThat is all.')).toBe(true);
+        if (process.env.SHOT && mode === 'auto') await panel.screenshot({ path: process.env.SHOT });
+        await ask.getByRole('button', { name: 'Allow' }).click();
+      }
+      await expect(panel.locator('.chats-note').last()).toContainText('Done');
+      await expect(ask).toHaveCount(mode === 'bypassPermissions' ? 0 : 1);
+    });
+  }
+
   it('says when there’s no agent', async ({ page }) => {
     const host = await new Host({ env: { GLASS_CLAUDE_PATH: '/nonexistent/claude' } }).start();
     try {
