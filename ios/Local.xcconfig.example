@@ -1,0 +1,4 @@
+// Your team's ID (Xcode > Settings > Accounts, or the Signing tab), and an app ID of your own:
+// Apple gives each one to a single team.
+DEVELOPMENT_TEAM = XXXXXXXXXX
+PRODUCT_BUNDLE_IDENTIFIER = com.example.macscreen

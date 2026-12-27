@@ -19,7 +19,10 @@ computers running Glass, and every tool takes `machine` to work on one of them.\
 - Given a Glass agent link (glassdesk.dev/app/#r=…&a=…), call `connect` with it; for a computer on \
 the user's account (`account: true` in `list_machines`), pass its name as `computer` and they confirm \
 with their passkey. That computer is then yours to use from any network, by its name as `machine`.\n\
-- Start with `screenshot`. Coordinates for click, move, drag and scroll are in the pixels of the \
+- When you already know the app and the keys, don't look first: do the whole job in one `batch` and look once \
+at the end. E.g. a note in TextEdit: `batch` of open TextEdit, press_keys cmd+n, type_text, with \
+`screenshot_after: true`. Each separate call costs the person seconds, and maybe a question.\n\
+- Otherwise start with `screenshot`. Coordinates for click, move, drag and scroll are in the pixels of the \
 latest screenshot of that display.\n\
 - On a Mac or a Windows PC, `snapshot` reads an app's window as text, with a ref on each element you can act on; \
 `press` and `set_value` act on a ref without moving the pointer. Prefer them for ordinary app \
@@ -619,10 +622,11 @@ fn wait_text(v: &Value) -> String {
 }
 
 /// The wait before `screenshot_after`'s picture: for the action (whose result has the seq
-/// from before it) to show, then settle.
+/// from before it) to show, then settle. Short: a caret or a video never settles, and an agent
+/// that sees a half-drawn screen can wait for more (`wait_for_change`).
 pub(crate) fn wait_after(display: &Value, done: &Value) -> Value {
-    json!({ "action": "wait_for_change", "display": display, "change": true, "idle_ms": 500,
-        "since": done.get("seq"), "timeout_ms": 1500 })
+    json!({ "action": "wait_for_change", "display": display, "change": true, "idle_ms": 150,
+        "since": done.get("seq"), "timeout_ms": 700 })
 }
 
 pub(crate) fn displays_content(displays: &Value) -> Vec<Value> {

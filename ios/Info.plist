@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>To turn what you say to Claude into text, on this phone.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>To turn what you say to Claude into text, on this phone.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To show a computer on this network.</string>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
+</dict>
+</plist>

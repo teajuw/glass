@@ -2762,6 +2762,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "glass-ios"
+version = "0.27.1"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "glass-proto",
+ "objc2-core-foundation",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-video-toolbox",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
+ "webpki-roots 1.0.10",
+ "wtransport",
+]
+
+[[package]]
 name = "glass-proto"
 version = "0.27.1"
 

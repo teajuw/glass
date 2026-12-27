@@ -347,6 +347,13 @@ pub(crate) async fn locate(x: f64, y: f64) -> Option<(u32, f64, f64, f32, f32)> 
     Some((d.id, nx * w as f64, ny * h as f64, nx as f32, ny as f32))
 }
 
+/// A point in the pixels of the latest screenshot of display `id`, as a global point.
+pub(crate) async fn global(id: Option<u32>, x: f64, y: f64) -> Option<(f64, f64)> {
+    let d = display(id).await.ok()?;
+    let (nx, ny) = normalize(&d, x, y);
+    Some((d.x + nx as f64 * d.points_width, d.y + ny as f64 * d.points_height))
+}
+
 /// How many displays there are (0 when that can't be told).
 pub(crate) async fn display_count() -> usize {
     displays().await.map_or(0, |d| d.len())
@@ -1101,13 +1108,28 @@ pub async fn act(action: Action) -> Result<Value, Refused> {
         }
         if opening {
             // An app takes a moment to come to the front.
-            tokio::time::sleep(Duration::from_millis(700)).await;
+            come_to_front(v["bundle"].as_str()).await;
         }
         if let (Some(now), Some(o)) = (crate::elements::now().await, v.as_object_mut()) {
             o.insert("now".into(), json!(now));
         }
     }
     Ok(v)
+}
+
+/// Waits until app `bundle` has the keyboard, so that keys that follow reach it. Where which
+/// app that should be isn't known, a moment.
+async fn come_to_front(bundle: Option<&str>) {
+    let Some(bundle) = bundle else { return tokio::time::sleep(Duration::from_millis(700)).await };
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        let front = tokio::task::spawn_blocking(|| crate::grants::target_app(crate::grants::Target::Keys)).await.ok().flatten();
+        if front.as_deref() == Some(bundle) {
+            // In front, it still finishes starting: its menus take shortcuts a moment later.
+            return tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
 }
 
 async fn run(action: Action) -> Result<Value, Refused> {
