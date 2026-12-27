@@ -94,7 +94,7 @@ impl Rules {
         if crate::oauth::any_origin(path) {
             return None;
         }
-        // The live card runs on Claude's own page. It's let in by its ticket, not its origin.
+        // The live card runs on Claude's own page: phone.rs checks which, and its ticket.
         if path == crate::phone::PATH {
             return None;
         }

@@ -18,7 +18,7 @@ Status: draft, awaiting Trevor. From [intent.md](intent.md).
 Claude's phone app reaches a connector from Anthropic's servers, so the connector has to be public. The picture doesn't.
 
 - `phone.rs` adds the card and its tools to Glass's own `/mcp`, behind the sign-in that's already there. That, and the sign-in pages, are all Funnel publishes.
-- The card opens `/agent/v1/card` on Glass's normal, tailnet-only address for live video, Stop and taking over. It takes one of the owner's own devices and a one-use ticket that's good for a minute.
+- The card opens `/agent/v1/card` on Glass's normal, tailnet-only address for live video, Stop and taking over. It takes one of the owner's own devices, a page of Claude's, and a one-use ticket that's good for a minute. Only an agent that may use the computer gets a card that can take over.
 - Where that can't be reached, the card gets small pictures through the chat, under the rules for a screenshot. Stop and No work there too.
 - Claude's connectors only take port 443, so Funnel uses it where it's free.
 - The card is the same `claude-card/view.ts`; `npm run build` there writes `phone.html`.

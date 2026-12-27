@@ -23,7 +23,7 @@ const server = http.createServer((q, r) => {
     r.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify(out));
   });
 });
-server.on('upgrade', (q, s, h) => (q.url === '/live' && wss.clients.size < 5 ? wss.handleUpgrade(q, s, h, (w) => live(w, units)) : s.destroy()));
+server.on('upgrade', (q, s, h) => (console.log('card from', q.headers.origin ?? 'no origin', '|', q.headers['user-agent'] ?? ''), q.url === '/live' && wss.clients.size < 5 ? wss.handleUpgrade(q, s, h, (w) => live(w, units)) : s.destroy()));
 server.listen(port, stdio ? '127.0.0.1' : process.env.HOST || '0.0.0.0', () => {
   const p = server.address().port;
   handler = makeHandler({ html, wsUrl: process.env.PUBLIC_WS || (stdio ? `ws://127.0.0.1:${p}/live` : `ws://localhost:${p}/live`) });

@@ -3,10 +3,10 @@
 //! the WebSocket it opens for live video, Stop, and taking over.
 //!
 //! Only the resource and the tools are on the listener Funnel publishes (`oauth`). The socket
-//! is on Glass's own server alone, and opens for one of the owner's own devices that also
-//! brings a ticket: used once, good for a minute, and handed to the card beside a tool result.
-//! So a page elsewhere, open on the owner's phone, can't open it, and a ticket is no use to
-//! anyone else. Where the card can't reach it, it asks for small pictures through the chat.
+//! is on Glass's own server alone, and opens for one of the owner's own devices, from a page
+//! of Claude's, with a ticket: used once, good for a minute, and handed to the card beside a
+//! tool result. All three count. An agent gets tickets too, with its token, so without the
+//! page's address it could have its own site, open on the owner's phone, take over. Where the card can't reach it, it asks for small pictures through the chat.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -18,7 +18,7 @@ use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Query};
-use axum::http::{HeaderMap, Response, StatusCode};
+use axum::http::{HeaderMap, Response, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use base64::Engine;
@@ -39,6 +39,9 @@ const HTML: &str = include_str!("phone.html");
 /// has no use for it.
 const LIVE: &str = "my-mac-live/live";
 const TICKET_LASTS: Duration = Duration::from_secs(60);
+/// Where Claude serves a connector's cards from, each on a name of its own:
+/// https://claude.com/docs/connectors/building/mcp-apps/troubleshooting
+const CLAUDES: &str = ".claudemcpcontent.com";
 const LONGEST: Duration = Duration::from_secs(4 * 3600);
 /// Taking over ends by itself after this long without input.
 const FORGOTTEN: Duration = Duration::from_secs(120);
@@ -49,6 +52,8 @@ const PICTURE_MAX: [u32; 2] = [960, 640];
 struct Ticket {
     card: u64,
     grant: String,
+    /// Whether the agent may use the computer. If it may only look, so may its card.
+    uses: bool,
     until: Instant,
 }
 
@@ -56,20 +61,30 @@ static TICKETS: Mutex<Option<HashMap<String, Ticket>>> = Mutex::new(None);
 /// The newest card; the ones before it stop. 0 until one is shown.
 static NEWEST: AtomicU64 = AtomicU64::new(0);
 
-fn issue(card: u64, grant: &str) -> String {
+fn issue(card: u64, g: &Grant) -> String {
     let mut all = TICKETS.lock().unwrap();
     let all = all.get_or_insert_default();
     let now = Instant::now();
     all.retain(|_, t| t.until > now);
     let key = grants::random("");
-    all.insert(key.clone(), Ticket { card, grant: grant.into(), until: now + TICKET_LASTS });
+    all.insert(key.clone(), Ticket { card, grant: g.id.clone(), uses: g.has(grants::USE), until: now + TICKET_LASTS });
     key
 }
 
-/// The card and grant of a ticket, which is spent by this.
-fn spend(key: &str) -> Option<(u64, String)> {
+/// The ticket, which is spent by this.
+fn spend(key: &str) -> Option<Ticket> {
     let t = TICKETS.lock().unwrap().as_mut()?.remove(key)?;
-    (t.until > Instant::now()).then_some((t.card, t.grant))
+    (t.until > Instant::now()).then_some(t)
+}
+
+/// Whether a request comes from a page Claude shows cards on. A page can't lie about it.
+fn from_claude(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|o| o.strip_prefix("https://"))
+        .and_then(|h| h.strip_suffix(CLAUDES))
+        .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
 }
 
 /// Whether this is the newest card. After Glass restarted, the first to ask is.
@@ -87,7 +102,10 @@ fn origin() -> Option<String> {
 }
 
 fn live(card: u64, g: &Grant) -> Value {
-    json!({ "url": origin().map(|o| format!("{o}{PATH}?ticket={}", issue(card, &g.id))) })
+    // The video shows the whole screen, so an agent kept to some apps gets no ticket: pictures
+    // follow its limits.
+    let origin = origin().filter(|_| g.apps.is_none());
+    json!({ "url": origin.map(|o| format!("{o}{PATH}?ticket={}", issue(card, g))) })
 }
 
 // ---- What `/mcp` offers ----
@@ -287,8 +305,11 @@ async fn open(peer: ConnectInfo<SocketAddr>, headers: HeaderMap, Query(asked): Q
     if !crate::forward::is_owner(peer.0.ip(), &headers).await {
         return refuse("owner only");
     }
-    let Some((card, grant)) = spend(&asked.ticket) else { return refuse("that ticket was used or is too old") };
-    ws.max_message_size(8192).on_upgrade(move |ws| serve(ws, card, grant))
+    if !from_claude(&headers) {
+        return refuse("only the card in Claude");
+    }
+    let Some(ticket) = spend(&asked.ticket) else { return refuse("that ticket was used or is too old") };
+    ws.max_message_size(8192).on_upgrade(move |ws| serve(ws, ticket))
 }
 
 /// What the card sends.
@@ -352,7 +373,8 @@ impl Drop for Watching {
     }
 }
 
-async fn serve(ws: WebSocket, card: u64, grant: String) {
+async fn serve(ws: WebSocket, ticket: Ticket) {
+    let Ticket { card, grant, uses, .. } = ticket;
     let Some(shared) = crate::server::shared() else { return };
     let (mut sink, mut from) = ws.split();
     let (tx, mut rx) = mpsc::channel::<Bytes>(card::WAITING);
@@ -426,6 +448,10 @@ async fn serve(ws: WebSocket, card: u64, grant: String) {
                 control = None;
                 continue;
             }
+            Said::Control { on: true } if !uses => {
+                let _ = say(json!({ "t": "refused", "do": "control", "why": "This agent may only look. Take over in Glass." })).await;
+                continue;
+            }
             Said::Control { on } => {
                 control = on.then(Instant::now);
                 let _ = say(json!({ "t": "control", "on": on })).await;
@@ -463,14 +489,33 @@ mod tests {
 
     #[test]
     fn a_ticket_opens_one_card_once() {
-        let key = issue(7, "g1");
-        assert_ne!(key, issue(7, "g1"));
-        assert_eq!(spend("nope"), None);
-        assert_eq!(spend(&key), Some((7, "g1".into())));
-        assert_eq!(spend(&key), None, "used");
-        let old = issue(7, "g1");
+        let mut g = Grant::for_test(None);
+        let key = issue(7, &g);
+        assert_ne!(key, issue(7, &g));
+        assert!(spend("nope").is_none());
+        assert!(spend(&key).is_some_and(|t| t.card == 7 && t.grant == g.id && t.uses));
+        assert!(spend(&key).is_none(), "used");
+        g.scopes = vec![grants::VIEW.into()];
+        assert!(spend(&issue(7, &g)).is_some_and(|t| !t.uses), "may only look");
+        let old = issue(7, &g);
         TICKETS.lock().unwrap().as_mut().unwrap().get_mut(&old).unwrap().until = Instant::now() - Duration::from_secs(1);
-        assert_eq!(spend(&old), None, "too old");
+        assert!(spend(&old).is_none(), "too old");
+    }
+
+    #[test]
+    fn an_agent_kept_to_some_apps_gets_no_video() {
+        assert!(live(7, &Grant::for_test(Some(vec!["com.example.app".into()])))["url"].is_null());
+    }
+
+    #[test]
+    fn only_claudes_own_pages_open_the_socket() {
+        let from = |origin: &str| from_claude(&HeaderMap::from_iter([(header::ORIGIN, origin.parse().unwrap())]));
+        assert!(from("https://c3d80a4ed901ee05b21755a88273b4a4.claudemcpcontent.com"));
+        for no in ["https://elsewhere.example", "null", "http://a.claudemcpcontent.com", "https://claudemcpcontent.com", "https://.claudemcpcontent.com",
+            "https://a.claudemcpcontent.com.evil.example", "https://evil.example/.claudemcpcontent.com", "https://aclaudemcpcontent.com", "https://a.claudemcpcontent.com:8443"] {
+            assert!(!from(no), "{no}");
+        }
+        assert!(!from_claude(&HeaderMap::new()), "not a browser");
     }
 
     #[test]
