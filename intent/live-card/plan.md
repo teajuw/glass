@@ -14,8 +14,18 @@ Status: draft, awaiting Trevor. From [intent.md](intent.md).
 - **Awake only for a job.** Someone watching already keeps the screen on. Otherwise Claude asks for a number of minutes (`awake.rs`), and the yes is given in Glass. Never a standing setting. It can't undo a lock.
 - **An older Glass** still shows: about 10 screenshots a second, without Stop or the line.
 
+## The phone
+Claude's phone app reaches a connector from Anthropic's servers, so the connector has to be public. The picture doesn't.
+
+- `phone.rs` adds the card and its tools to Glass's own `/mcp`, behind the sign-in that's already there. That, and the sign-in pages, are all Funnel publishes.
+- The card opens `/agent/v1/card` on Glass's normal, tailnet-only address for live video, Stop and taking over. It takes one of the owner's own devices and a one-use ticket that's good for a minute.
+- Where that can't be reached, the card gets small pictures through the chat, under the rules for a screenshot. Stop and No work there too.
+- Claude's connectors only take port 443, so Funnel uses it where it's free.
+- The card is the same `claude-card/view.ts`; `npm run build` there writes `phone.html`.
+- Not known until tried: whether Claude's phone app lets the card open a tailnet address.
+
 ## Proof
-`cargo test -p glass-host card::`, `npm test` in `claude-card/`, and `test/look.mjs`, which plays the card in Chromium against a real Glass showing a test pattern while a stand-in agent works.
+`cargo test -p glass-host card::`, `phone::` and `oauth::` too, `npm test` in `claude-card/`, `test/far.mjs` for the phone's card, and `test/look.mjs`, which plays the card in Chromium against a real Glass showing a test pattern while a stand-in agent works.
 
 Then on a Mac: the real screen, Claude Desktop, and the time from Stop to stopped.
 

@@ -12,9 +12,9 @@ Claude can use a Mac through Glass, but in the chat Trevor sees only words and t
 - Taking over by hand stays, as a backup for when something breaks.
 
 ## Limits
-- No real Mac's screen or controls on the public internet without Trevor's yes. For now the card works only in Claude Desktop, on a computer with Glass.
+- No real Mac's screen or controls on the public internet without Trevor's yes. Until then the card works only in Claude Desktop, on a computer with Glass.
 - Claude must not be able to approve its own steps.
 
 ## Open questions
 - Does Claude Desktop hand the card the key that unlocks Take control?
-- How should the phone get the real Mac? A connector there has to be public.
+- Does Claude's phone app let the card open a private Tailscale address?

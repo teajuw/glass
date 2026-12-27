@@ -51,6 +51,7 @@ mod notify;
 mod now_playing;
 mod opus_audio;
 mod pcm;
+mod phone;
 mod oidc;
 mod origin;
 mod passkey;
@@ -1477,7 +1478,7 @@ async fn async_main(args: Args) -> Result<()> {
             if grants::load().public
                 && let Err(e) = oauth::publish(false)
             {
-                eprintln!("Couldn't stop publishing to agents with Tailscale Funnel ({e:#}); run: tailscale funnel --https=8443 off");
+                eprintln!("Couldn't stop publishing to agents with Tailscale Funnel ({e:#}); run: tailscale funnel --https={} off", crate::oauth::funnel_port());
             }
             // Nothing of Glass's stays in the way the lock screen opens.
             #[cfg(target_os = "macos")]

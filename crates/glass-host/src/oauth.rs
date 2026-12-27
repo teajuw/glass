@@ -103,10 +103,39 @@ async fn fill_host(mut req: axum::extract::Request) -> axum::extract::Request {
 type Peer = ConnectInfo<SocketAddr>;
 
 /// Where the agents-only server listens (this computer only). Funnel publishes it at
-/// https://<this machine>:8443.
+/// https://<this machine>, or on port 8443 of it.
 pub const PUBLIC_PORT: u16 = 18443;
-/// The port Funnel publishes on (443 is Glass's own on a Mac).
-pub const FUNNEL_PORT: u16 = 8443;
+/// The port Funnel publishes on where 443 is taken, often by Glass itself. Claude's connectors
+/// only take 443, so that's used where it's free.
+const FUNNEL_PORT: u16 = 8443;
+
+/// The port it's published on, or was last.
+pub fn funnel_port() -> u16 {
+    grants::load().public_port.unwrap_or(FUNNEL_PORT)
+}
+
+/// The address agents anywhere use.
+pub fn public_url(host: &str, port: Option<u16>) -> String {
+    match port.unwrap_or(FUNNEL_PORT) {
+        443 => format!("https://{host}/mcp"),
+        port => format!("https://{host}:{port}/mcp"),
+    }
+}
+
+/// The port to publish on: `own` is Glass's own address, `serving` what `tailscale serve
+/// status --json` says, or `None` when it didn't.
+fn pick_port(own: &str, serving: Option<&Value>) -> u16 {
+    let on_443 = own.split("://").nth(1).and_then(|r| r.split('/').next()).is_none_or(|h| !h.contains(':') || h.ends_with(":443"));
+    let taken = serving.is_none_or(|v| {
+        !v["TCP"]["443"].is_null() || v["Web"].as_object().is_some_and(|w| w.keys().any(|k| k.ends_with(":443")))
+    });
+    if on_443 || taken { FUNNEL_PORT } else { 443 }
+}
+
+fn serving() -> Option<Value> {
+    let out = std::process::Command::new(crate::tailscale::cli()).args(["serve", "status", "--json"]).output().ok()?;
+    out.status.success().then(|| serde_json::from_slice(&out.stdout).ok()).flatten()
+}
 
 /// The port the agents-only server got (0 until it's listening): agents reaching this
 /// computer over WebRTC (crate::remote) are piped to it, like Funnel's callers.
@@ -167,16 +196,20 @@ pub fn serve_public() {
 pub fn publish(on: bool) -> anyhow::Result<Option<String>> {
     anyhow::ensure!(!on || grants::load().enabled, "Agents from other devices are off. Turn them on first: glass agents on");
     // Known before anything changes, so a failure here leaves nothing published.
-    let host = crate::status::read()
-        .and_then(|s| s.url)
-        .and_then(|u| split_url(&u).map(|p| p.host))
+    let own = crate::status::read().and_then(|s| s.url);
+    let host = own
+        .as_deref()
+        .and_then(|u| split_url(u).map(|p| p.host))
         .ok_or_else(|| anyhow::anyhow!("Glass isn't running, or has no address yet"));
     let host = if on { Some(host?) } else { host.ok() };
     let cli = crate::tailscale::cli();
+    let was = grants::load();
+    // Published already: at the address agents know.
+    let port = if on && !was.public { pick_port(own.as_deref().unwrap_or_default(), serving().as_ref()) } else { funnel_port() };
     let args: Vec<String> = if on {
-        vec!["funnel".into(), "--bg".into(), format!("--https={FUNNEL_PORT}"), format!("http://127.0.0.1:{PUBLIC_PORT}")]
+        vec!["funnel".into(), "--bg".into(), format!("--https={port}"), format!("http://127.0.0.1:{PUBLIC_PORT}")]
     } else {
-        vec!["funnel".into(), format!("--https={FUNNEL_PORT}"), "off".into()]
+        vec!["funnel".into(), format!("--https={port}"), "off".into()]
     };
     let mut command = std::process::Command::new(cli);
     command
@@ -205,33 +238,33 @@ pub fn publish(on: bool) -> anyhow::Result<Option<String>> {
     let out = child.wait_with_output()?;
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let enable_link = said.split_whitespace().find(|w| w.starts_with("https://login.tailscale.com/")).map(String::from);
-    let funneled = funnel_on().unwrap_or(false);
+    let funneled = funnel_on(port).unwrap_or(false);
     if on != funneled {
-        let _ = grants::update(|s| s.public = funneled);
+        let _ = grants::update(|s| (s.public, s.public_port) = (funneled, Some(port)));
         match (on, enable_link) {
             (true, Some(link)) => anyhow::bail!("Funnel isn't allowed for this machine yet. Allow it here, then run this again:\n  {link}"),
             (true, None) => anyhow::bail!("Tailscale didn't publish it:\n{}", said.trim()),
             (false, _) => anyhow::bail!("Tailscale still publishes it:\n{}", said.trim()),
         }
     }
-    if let Err(e) = grants::update(|s| s.public = on) {
+    if let Err(e) = grants::update(|s| (s.public, s.public_port) = (on, Some(port))) {
         if on {
             // Not recorded as published: don't leave it published.
-            let _ = std::process::Command::new(cli).args(["funnel", &format!("--https={FUNNEL_PORT}"), "off"]).output();
+            let _ = std::process::Command::new(cli).args(["funnel", &format!("--https={port}"), "off"]).output();
         }
         return Err(e);
     }
-    Ok(host.filter(|_| on).map(|host| format!("https://{host}:{FUNNEL_PORT}/mcp")))
+    Ok(host.filter(|_| on).map(|host| public_url(&host, Some(port))))
 }
 
 /// Funnel publishes the agents' port, per `tailscale funnel status`; `None` when it doesn't say.
-fn funnel_on() -> Option<bool> {
+fn funnel_on(port: u16) -> Option<bool> {
     let out = std::process::Command::new(crate::tailscale::cli()).args(["funnel", "status", "--json"]).output().ok()?;
     if !out.status.success() {
         return None;
     }
     let v = serde_json::from_slice::<Value>(&out.stdout).ok()?;
-    Some(v["AllowFunnel"].as_object().is_some_and(|m| m.iter().any(|(k, on)| k.ends_with(&format!(":{FUNNEL_PORT}")) && on == true)))
+    Some(v["AllowFunnel"].as_object().is_some_and(|m| m.iter().any(|(k, on)| k.ends_with(&format!(":{port}")) && on == true)))
 }
 
 /// How often publishing is checked against what's wanted.
@@ -262,7 +295,7 @@ fn reconcile_funnel() {
     if !store.public {
         return;
     }
-    let Some(on) = funnel_on() else { return };
+    let Some(on) = funnel_on(funnel_port()) else { return };
     match funnel_step(store.enabled, store.public, on) {
         FunnelStep::Unpublish => {
             if let Err(e) = publish(false) {
@@ -313,7 +346,7 @@ async fn owner_device(peer: IpAddr, headers: &HeaderMap) -> bool {
     !is_this_computer(peer) && crate::forward::is_owner(peer, headers).await
 }
 
-fn machine_name() -> String {
+pub(crate) fn machine_name() -> String {
     crate::support::computer_name()
 }
 
@@ -1769,14 +1802,19 @@ async fn mcp(headers: HeaderMap, body: axum::body::Bytes) -> Response<Body> {
     let result = match method {
         "initialize" => json!({
             "protocolVersion": req["params"]["protocolVersion"].as_str().filter(|v| SUPPORTED_VERSIONS.contains(v)).unwrap_or(LATEST_VERSION),
-            "capabilities": { "tools": {} },
+            "capabilities": { "tools": {}, "resources": {} },
             "serverInfo": { "name": "glass", "title": format!("Glass on {}", machine_name()), "version": env!("CARGO_PKG_VERSION") },
-            "instructions": HTTP_INSTRUCTIONS,
+            "instructions": format!("{HTTP_INSTRUCTIONS}{}", crate::phone::INSTRUCTIONS),
         }),
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": tools_for(&g) }),
+        "tools/list" => json!({ "tools": tools_for(&g).into_iter().chain(crate::phone::tools(&g)).collect::<Vec<_>>() }),
         "tools/call" => {
             let name = req["params"]["name"].as_str().unwrap_or("");
+            // The live card's own (phone.rs).
+            if let Some(r) = crate::phone::call(&g, name, &req["params"]["arguments"]).await {
+                let result = r.unwrap_or_else(|msg| json!({ "content": [crate::mcp::text(msg)], "isError": true }));
+                return Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response();
+            }
             if !crate::mcp::tools().as_array().is_some_and(|t| t.iter().any(|t| t["name"] == name)) || !offered(&g, name, crate::shell::enabled()) {
                 return Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32602, "message": format!("Unknown tool: {name}") } })).into_response();
             }
@@ -1797,14 +1835,20 @@ async fn mcp(headers: HeaderMap, body: axum::body::Bytes) -> Response<Body> {
                     .body(Body::from(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32001, "message": format!("this agent's grant doesn't include {need}") } }).to_string()))
                     .unwrap();
             }
-            match run_tool(&g, name, &args).await {
+            let ran = match crate::phone::in_the_way(name).await {
+                Some(why) => Err(why),
+                None => run_tool(&g, name, &args).await,
+            };
+            match ran {
                 Ok(content) => json!({ "content": content }),
                 Err(msg) => json!({ "content": [crate::mcp::text(msg)], "isError": true }),
             }
         }
-        _ => {
-            return Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("unknown method {method}") } })).into_response();
-        }
+        _ => match crate::phone::resources(method, &req["params"]) {
+            Some(Ok(v)) => v,
+            Some(Err((code, message))) => return Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })).into_response(),
+            None => return Json(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("unknown method {method}") } })).into_response(),
+        },
     };
     Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
 }
@@ -2060,6 +2104,18 @@ mod tests {
         assert_eq!(funnel_step(false, true, false), FunnelStep::NoteOff);
         assert_eq!(funnel_step(true, true, true), FunnelStep::Nothing);
         assert_eq!(funnel_step(true, false, true), FunnelStep::Nothing, "not ours to touch");
+    }
+
+    #[test]
+    fn publishes_on_443_only_where_its_free() {
+        let (free, own) = (json!({}), "https://box.tail1.ts.net:8080/");
+        assert_eq!(pick_port(own, Some(&free)), 443);
+        assert_eq!(pick_port("https://box.tail1.ts.net/", Some(&free)), 8443, "Glass's own");
+        assert_eq!(pick_port("https://box.tail1.ts.net:443", Some(&free)), 8443);
+        assert_eq!(pick_port(own, Some(&json!({ "TCP": { "443": { "HTTPS": true } } }))), 8443, "something else is served there");
+        assert_eq!(pick_port(own, None), 8443, "Tailscale didn't say");
+        assert_eq!(public_url("box.tail1.ts.net", Some(443)), "https://box.tail1.ts.net/mcp");
+        assert_eq!(public_url("box.tail1.ts.net", None), "https://box.tail1.ts.net:8443/mcp");
     }
 
     #[test]

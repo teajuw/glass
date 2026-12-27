@@ -206,6 +206,7 @@ pub async fn run(
             .merge(crate::acl::routes())
             .merge(crate::computer::routes())
             .merge(crate::card::routes())
+            .merge(crate::phone::routes())
             .merge(crate::oauth::routes())
             .merge(crate::push::routes())
             .merge(crate::browse::routes())
