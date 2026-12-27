@@ -7,7 +7,9 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const host = (await build({ stdin: { resolveDir: import.meta.dirname, loader: 'ts', contents: `import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 const f = document.querySelector('iframe'); const b = new AppBridge(null as any, { name: 'h', version: '1' }, {} as any, { hostContext: { displayMode: 'inline', availableDisplayModes: ['inline', 'fullscreen'] } as any });
 b.onupdatemodelcontext = async (p) => { (window as any).told = p; return {}; };
-(b as any).onrequestdisplaymode = async () => { f.style.height = '100vh'; b.setHostContext({ displayMode: 'fullscreen', availableDisplayModes: ['inline', 'fullscreen'] } as any); return { mode: 'fullscreen' }; };
+// Like Claude: the side panel and full screen are both "fullscreen", and it may refuse.
+const put = (mode: string, inset = 0) => { f.style.height = mode === 'fullscreen' ? '100vh' : '560px'; b.setHostContext({ displayMode: mode, availableDisplayModes: ['inline', 'fullscreen'], safeAreaInsets: { top: 0, right: 0, bottom: 0, left: inset } } as any); return { mode }; };
+Object.assign(window as any, { put, asked: 0 }); (b as any).onrequestdisplaymode = async (r: any) => { (window as any).asked++; return (window as any).refuse ? { mode: f.style.height === '100vh' ? 'fullscreen' : 'inline' } : put(r.mode); };
 b.oninitialized = async () => { await b.sendToolInput({ arguments: {} }); await b.sendToolResult({ content: [], structuredContent: {}, _meta: await (await fetch('/meta')).json() } as any); };
 await b.connect(new PostMessageTransport(f.contentWindow, f.contentWindow)); f.src = 'http://127.0.0.1:8091/';` }, bundle: true, format: 'esm', write: false })).outputFiles[0].text;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glass-')), env = { GLASS_CONFIG_DIR: dir, GLASS_CODEX_PATH: '/nonexistent' }, bin = path.resolve(process.env.GLASS_BIN), base = 'http://127.0.0.1:8092';
@@ -49,5 +51,11 @@ does('click', { x: 50, y: 50 }); await p.waitForTimeout(700); sure(heard.at(-1).
 await wait(() => !document.querySelector('#awake').innerText); sure(true, 'Stop also lets the Mac sleep');
 sure(JSON.stringify(await p.evaluate(() => window.told ?? '')).includes('stopped you'), 'the chat is told');
 await f.click('#more'); await f.click('#big'); await p.waitForTimeout(400); await shot('full'); await p.setViewportSize({ width: 390, height: 700 }); await p.waitForTimeout(300); await shot('phone');
+// Beside the chat: opened there by Claude, at its usual width and its narrowest, and back again.
+const full = () => f.evaluate(() => { const c = document.querySelector('.card').getBoundingClientRect(), v = document.querySelector('#c').getBoundingClientRect(); return { fills: Math.abs(c.bottom - innerHeight) < 1, left: c.left, fits: document.documentElement.scrollWidth <= innerWidth && v.width <= c.width + 1 && v.bottom <= innerHeight + 1, ratio: v.width / v.height }; }), menu = async () => { await f.click('#more'); return now('big'); };
+sure(await menu() === 'Back to the chat', 'the menu brings it back'); await f.click('#big'); await wait(() => !document.body.classList.contains('full')); sure(await menu() === 'Bigger', 'and out again'); await f.click('#more');
+const moves = await p.evaluate(() => window.asked); await p.evaluate(() => window.put('fullscreen', 10)); await wait(() => document.body.classList.contains('full')); sure(await p.evaluate(() => window.asked) === moves, 'Claude can open it beside the chat by itself');
+for (const width of [620, 320]) { await p.setViewportSize({ width, height: 800 }); await p.waitForTimeout(250); const r = await full(); sure(r.fills && r.fits && r.left === 10 && Math.abs(r.ratio - 1.6) < 0.4, `it fits a panel ${width} wide: ${JSON.stringify(r)}`); await shot(`panel-${width}`); }
+await p.evaluate(() => { window.refuse = true; }); await menu(); await f.click('#big'); await wait(() => /can't move/.test(document.querySelector('#note').innerText)); sure(true, 'it says so when Claude refuses');
 sure(!log.length, `no page errors ${log}`);
 await br.close(); claude.kill(); s.stop(); mac.kill(); process.exit();

@@ -169,9 +169,9 @@ const INSTRUCTIONS = `Use the user's Mac with these tools${MAC ? `. It's ${MAC} 
 async function handle(m, origin) {
   const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result }), no = (code, message) => ({ jsonrpc: '2.0', id: m.id, error: { code, message } });
   const said = (text, more) => ok({ content: [{ type: 'text', text }], ...more });
-  const meta = { ui: { csp: { connectDomains: [origin] }, prefersBorder: false } };
+  const meta = { ui: { csp: { connectDomains: [origin] }, prefersBorder: false, preferredDisplayMode: 'fullscreen' } }; // beside the chat, where Claude has a side panel
   switch (m.method) {
-    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.3' } });
+    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.5' } });
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: [...tools, ...await glassTools().catch(() => [])] });
     case 'resources/list': return ok({ resources: [{ uri: URI, name: 'My Mac live', mimeType: 'text/html;profile=mcp-app', _meta: meta }] });
@@ -189,7 +189,7 @@ async function handle(m, origin) {
       const state = await send(machine, { do: 'state' });
       if (!state) await glass.picture(machine);
       const how = state?.locked ? LOCKED(machine) : state?.status.stopped ? 'The user has stopped you there: ask before going on, and they can allow it again in Glass.' : 'If you\'re told the user stopped you, don\'t carry on: ask here what they want.';
-      return said(`${title(machine)} is live in the chat, for the user to watch. ${how}${same(machine, MAC) ? '' : ` Give machine: "${machine ?? 'this computer'}" to every tool you use on it.`}`, { structuredContent: { machine: machine ?? '' }, _meta: { [HAND]: hand } });
+      return said(`${title(machine)} is live for the user to watch, beside the chat or in it. ${how}${same(machine, MAC) ? '' : ` Give machine: "${machine ?? 'this computer'}" to every tool you use on it.`}`, { structuredContent: { machine: machine ?? '' }, _meta: { [HAND]: hand } });
     } catch (e) { return said(e.message, { isError: true }); }
     default: return no(-32601, 'Method not found');
   }

@@ -11,7 +11,8 @@ const far = !LIVE; let card = 0, first: string | undefined, chat = false;
 const ask = async (name: string, args: object = {}) => { const r: any = await app.callServerTool({ name, arguments: { card, ...args } }); if (r.isError) throw new Error(r.content?.[0]?.text ?? 'Glass refused'); return r.structuredContent ?? {}; };
 const note = (text: string, live = false) => { $('note').textContent = text; $('dot').className = live ? 'dot on' : 'dot'; };
 const send = (m: object) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
-const live = () => { if (!over) note(held ? 'You have control' : 'Live', true); };
+let until = 0; // a note that stays a moment, over the picture's own
+const live = () => { if (!over && Date.now() > until) note(held ? 'You have control' : 'Live', true); };
 const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; canvas.style.cursor = on && quick ? 'default' : ''; $('spot').hidden = $('swap').hidden = !on; if (on) take(); else { pressed = ''; at = null; field.value = ''; field.blur(); } tell(); };
 
 // What Claude is doing, whether it's stopped, and whether it needs a yes.
@@ -63,7 +64,7 @@ function frame(b: Uint8Array) {
   decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (stamp += 1000), data }));
 }
 const end = (why: string) => { over = true; hold(false); stop.hidden = $('did').hidden = $('ask').hidden = $('locked').hidden = more.hidden = true; menu.hidden = true; note(why); };
-const MOVED = 'Moved to the newer card below';
+const MOVED = 'Moved to the newer card';
 function heard(m: any) {
   switch (m.t) {
     case 'mode': video = m.video; break;
@@ -191,16 +192,25 @@ const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-exp
 more.onclick = () => unfold(menu.hidden);
 document.addEventListener('click', (e) => { if (e.target !== more) unfold(false); });
 
-const app = new App({ name: 'my-mac-live', version: '0.3.3' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
-const fit = () => { const c: any = app.getHostContext(); document.body.classList.toggle('full', c?.displayMode === 'fullscreen'); big.hidden = c?.displayMode === 'fullscreen' || (c?.availableDisplayModes && !c.availableDisplayModes.includes('fullscreen')); };
-big.onclick = () => app.requestDisplayMode({ mode: 'fullscreen' }).catch(() => note("Claude can't make it bigger here", true));
+const app = new App({ name: 'my-mac-live', version: '0.3.5' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
+/** Beside the chat (or over it) the card fills its space; in the chat it's as tall as the picture. */
+const fit = () => {
+  const c: any = app.getHostContext(), full = c?.displayMode === 'fullscreen', can: string[] | undefined = c?.availableDisplayModes, edge = c?.safeAreaInsets ?? {};
+  document.body.classList.toggle('full', full); big.textContent = full ? 'Back to the chat' : 'Bigger'; big.hidden = !!can && !can.includes(full ? 'inline' : 'fullscreen');
+  document.body.style.padding = full ? ['top', 'right', 'bottom', 'left'].map((k) => `${edge[k] ?? 0}px`).join(' ') : '';
+  more.hidden = over || (big.hidden && ctl.hidden && !held);
+};
+big.onclick = async () => {
+  const mode = document.body.classList.contains('full') ? 'inline' : 'fullscreen', no = "Claude can't move it now";
+  await app.requestDisplayMode({ mode }).then((r) => r.mode === mode, () => false).then((ok) => { if (!ok) { note(no, true); until = Date.now() + 3000; } });
+};
 app.onhostcontextchanged = fit;
 app.ontoolresult = (r: any) => {
   if (ws || over) return;
   if (r.isError) { over = true; return note(r.content?.[0]?.text ?? "Can't show that Mac"); }
   const machine = r.structuredContent?.machine ?? ''; card = r.structuredContent?.card ?? 0; first = r._meta?.['my-mac-live/live']?.url;
   // On a phone, Glass itself is the place to take over: it has the keyboard and the gestures.
-  hand = far ? (matchMedia('(pointer: fine)').matches ? 'yes' : '') : r._meta?.['my-mac-live/hand'] ?? ''; hold(false); more.hidden = big.hidden && ctl.hidden; $('name').textContent = machine || 'This Mac'; open(machine);
+  hand = far ? (matchMedia('(pointer: fine)').matches ? 'yes' : '') : r._meta?.['my-mac-live/hand'] ?? ''; hold(false); fit(); $('name').textContent = machine || 'This Mac'; open(machine);
 };
 /** So Claude knows why its next step was refused, before it tries one. */
 const told = () => { app.updateModelContext({ content: [{ type: 'text', text: 'The user stopped you on their Mac. Do not use that Mac again until they say so here.' }] }).catch(() => {}); };

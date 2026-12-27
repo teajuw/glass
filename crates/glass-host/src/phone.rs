@@ -114,7 +114,7 @@ pub const INSTRUCTIONS: &str = "\n- Call `show_my_mac` first, so the person can 
 If a job takes more than a minute or so with nobody at the computer, call `ask_to_keep_awake`.";
 
 fn meta() -> Value {
-    json!({ "ui": { "csp": { "connectDomains": origin().into_iter().collect::<Vec<_>>() }, "prefersBorder": false } })
+    json!({ "ui": { "csp": { "connectDomains": origin().into_iter().collect::<Vec<_>>() }, "prefersBorder": false, "preferredDisplayMode": "fullscreen" } })
 }
 
 /// The MCP resource methods; `None` for any other method.
@@ -229,7 +229,7 @@ async fn show(g: &Grant) -> Result<Value, String> {
     } else {
         "If you're told the person stopped you, don't carry on: ask here what they want."
     };
-    let mut out = said(format!("{name} is live in the chat, for the person to watch. {how}"));
+    let mut out = said(format!("{name} is live for the person to watch, beside the chat or in it. {how}"));
     out["structuredContent"] = json!({ "machine": name, "card": card });
     out["_meta"] = json!({ LIVE: live(card, g) });
     Ok(out)
