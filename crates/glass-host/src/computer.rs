@@ -312,13 +312,36 @@ pub(crate) struct Part {
     /// From one of Glass's own chats, where the person's yes to a step comes before this and may
     /// be a click on this very computer.
     pub chat: bool,
+    /// The agent looked or acted here before this, as far as whoever sends it knows.
+    pub before: bool,
+    /// When it was sent, by this computer's clock (ms since the epoch).
+    pub at: Option<u64>,
 }
+
+/// A step that took longer than this to get here was held up on the way: the agent has been told
+/// that there was no answer, and the screen may be another one by now.
+const TOO_LATE: Duration = Duration::from_secs(12);
+
+fn too_late(sent: Option<u64>, now: u64) -> bool {
+    sent.is_some_and(|at| now.saturating_sub(at) > TOO_LATE.as_millis() as u64)
+}
+
+/// Whether something made at `at` (seconds since the epoch) is from before Glass started: what an
+/// agent did before then isn't known here any more.
+pub(crate) fn before_start(at: u64) -> bool {
+    at < STARTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// When Glass started (seconds since the epoch).
+static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The step being taken: who takes it, and whether it needs no look first.
 #[derive(Clone)]
 struct Step {
     who: String,
     starts: bool,
+    /// See [`Part::before`].
+    before: bool,
 }
 
 tokio::task_local! {
@@ -353,14 +376,21 @@ fn must_look(seen: Option<u64>, person: u64, handed: u64, starts: bool) -> bool 
     seen.is_some_and(|seen| handed > seen || (person > seen && !starts))
 }
 
+const RESTARTED: &str = "Glass restarted since you last looked, so this didn't run, and what you planned may be out of date. \
+Look (screenshot or snapshot), then go on from what's there now. Don't repeat what's already done.";
+
 const LOOK_AGAIN: &str = "The person used the computer since you last looked, so this didn't run. What you planned was for the screen as it was. \
 Look (screenshot or snapshot), then go on from what's there now, toward what they asked for. Don't repeat what's already done, or undo what they did.";
 
 /// Refuses a step planned before a person used the computer.
 fn up_to_date() -> Result<(), Refused> {
     let Ok(Some(step)) = STEP.try_with(Clone::clone) else { return Ok(()) };
+    let known = seen(|s| s.get(&step.who).copied());
+    if known.is_none() && step.before && !step.starts {
+        return Err(Refused(RESTARTED.into()));
+    }
     let (person, handed) = (person_at(), HANDED_AT.load(std::sync::atomic::Ordering::Relaxed));
-    if must_look(seen(|s| s.get(&step.who).copied()), person, handed, step.starts) {
+    if must_look(known, person, handed, step.starts) {
         return Err(Refused(LOOK_AGAIN.into()));
     }
     saw(&step.who, epoch_ms());
@@ -368,8 +398,8 @@ fn up_to_date() -> Result<(), Refused> {
 }
 
 /// Runs `f` as a step of `who`'s.
-pub(crate) async fn as_step<T>(who: &str, starts: bool, f: impl Future<Output = T>) -> T {
-    STEP.scope(Some(Step { who: who.into(), starts }), f).await
+pub(crate) async fn as_step<T>(who: &str, starts: bool, before: bool, f: impl Future<Output = T>) -> T {
+    STEP.scope(Some(Step { who: who.into(), starts, before }), f).await
 }
 
 /// [`may_act`] for a step the person said yes to: they may have used this computer to say so, and
@@ -384,13 +414,16 @@ pub(crate) async fn act_in<F: Future<Output = Result<Value, Refused>>>(part: Par
         return run(action).await;
     }
     let at = epoch_ms();
+    if action.touches() && too_late(part.at, at) {
+        return Err(Refused("This took too long to get here, so it didn't run. Look at the screen, then go on from there.".into()));
+    }
     let looks = matches!(action, Action::Screenshot { .. } | Action::Snapshot { .. }) && !part.batch;
     // Asked for help before anything else, it still has to look after it.
-    if !action.touches() {
+    if !action.touches() && !part.before {
         seen(|s| *s.entry(part.who.clone()).or_insert(at));
     }
     let starts = part.first && (part.chat || matches!(action, Action::Open { .. }));
-    let result = as_step(&part.who, starts, run(action)).await;
+    let result = as_step(&part.who, starts, part.before, run(action)).await;
     if looks && result.is_ok() {
         saw(&part.who, at);
     }
@@ -1075,6 +1108,7 @@ pub async fn act_as(grant: &crate::grants::Grant, action: Action, charge: bool) 
 // ---- HTTP ----
 
 pub fn routes() -> axum::Router {
+    let _ = STARTED.compare_exchange(0, epoch_ms() / 1000, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
     axum::Router::new()
         .route("/agent/v1/displays", get(http_displays))
         .route("/agent/v1/status", get(http_status))

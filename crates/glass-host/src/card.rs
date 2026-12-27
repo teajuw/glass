@@ -47,6 +47,10 @@ const TICK: Duration = Duration::from_secs(2);
 /// Between requests for a keyframe to start again on.
 const ASK_AGAIN: Duration = Duration::from_millis(300);
 const LONGEST_TEXT: usize = 500;
+/// With nothing at all for this long, not even a tick, the line is dead.
+const QUIET: Duration = Duration::from_secs(8);
+/// How long an order may take to be answered.
+const ANSWER: Duration = Duration::from_secs(10);
 /// Orders in one request.
 const MOST_AT_ONCE: usize = 256;
 /// Without another `hold` for this long, the person's hand is off the computer.
@@ -442,6 +446,20 @@ async fn order(peer: Peer, headers: HeaderMap, body: Bytes) -> Response<Body> {
     }
 }
 
+/// Notes when something last came in, however little: a big picture on a slow line is no silence.
+struct Heard<R> {
+    from: R,
+    at: Arc<Mutex<Instant>>,
+}
+
+impl<R: std::io::Read> std::io::Read for Heard<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.from.read(buf)?;
+        *self.at.lock().unwrap() = Instant::now();
+        Ok(n)
+    }
+}
+
 /// Moves that a later one overtakes are left out: only where the hand is now matters.
 fn latest(orders: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(orders.len());
@@ -483,7 +501,7 @@ impl Post {
     }
 
     fn request(&self, body: &Value) -> Result<Value, String> {
-        let r = self.agent.post(&self.address).header("Authorization", &self.auth).send_json(body).map_err(|e| format!("can't reach Glass: {e}"))?;
+        let r = self.agent.post(&self.address).config().timeout_global(Some(ANSWER)).build().header("Authorization", &self.auth).send_json(body).map_err(|e| format!("can't reach Glass: {e}"))?;
         let ok = r.status().is_success();
         let v = r.into_body().read_json::<Value>().unwrap_or_default();
         if ok { Ok(v) } else { Err(v["error"].as_str().unwrap_or("Glass refused.").into()) }
@@ -506,7 +524,7 @@ pub fn run(machine: Option<String>, url: Option<String>, token_file: Option<Path
     let auth = token.map(|t| format!("Bearer {t}")).unwrap_or_default();
     if let Some(order) = order {
         let order: Value = serde_json::from_str(order)?;
-        let resp = agent.post(&address).header("Authorization", &auth).send_json(&order).map_err(|e| anyhow!("can't reach Glass on {name}: {e}"))?;
+        let resp = agent.post(&address).config().timeout_global(Some(ANSWER)).build().header("Authorization", &auth).send_json(&order).map_err(|e| anyhow!("can't reach Glass on {name}: {e}"))?;
         let ok = resp.status().is_success();
         // Before `state` and `awake`, a Glass with this route turned them away as unknown.
         if matches!(resp.status().as_u16(), 400 | 404 | 405) {
@@ -556,7 +574,16 @@ pub fn run(machine: Option<String>, url: Option<String>, token_file: Option<Path
         let _ = sending.join();
         std::process::exit(0);
     });
-    let mut from = resp.into_body().into_reader();
+    let at = Arc::new(Mutex::new(Instant::now()));
+    let mut from = Heard { from: resp.into_body().into_reader(), at: at.clone() };
+    let who = name.clone();
+    std::thread::spawn(move || {
+        while at.lock().unwrap().elapsed() < QUIET {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        eprintln!("Error: Glass on {who} stopped answering");
+        std::process::exit(1);
+    });
     let mut len = [0u8; 4];
     let mut body = Vec::new();
     loop {

@@ -8,7 +8,7 @@ import readline from 'node:readline';
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { Glass } from './glass.mjs';
-import { live, order as send } from './live.mjs';
+import { live, order as send, retry } from './live.mjs';
 import { looks, named, offered, same, setting, title } from './macs.mjs';
 import { toCall, toOrder } from './input.mjs';
 import html from './view.html';
@@ -22,6 +22,20 @@ const glass = new Glass(), claude = new Glass({ person: false });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let current = null; // one card at a time: the newest
 let shown = null; // its Mac: { machine, locked }
+
+// A Stop counts from the moment it's pressed: until the Mac has it, Claude's steps go nowhere
+// from here, and it's sent until it gets there, whatever happens to the picture or the card.
+const stopping = new Set();
+const mark = (machine) => (machine ?? '').toLowerCase().split('.')[0];
+async function stopThere(machine, say) {
+  const mac = mark(machine); if (stopping.has(mac)) return;
+  stopping.add(mac); say({ t: 'stopping', on: true });
+  await sleep(1500); // the picture's own line is quicker, and Glass then says that it has stopped
+  for (let failed = 0; stopping.has(mac); ) {
+    try { await send(machine, { do: 'stop' }); break; } catch { const ms = retry(++failed); if (ms === null) return; await sleep(ms); }
+  }
+  stopping.delete(mac); say({ t: 'stopping', on: false });
+}
 
 // Sends one card its Mac: Glass's own video where it has it, else its screenshots.
 async function show(ws, machine) {
@@ -37,7 +51,7 @@ async function show(ws, machine) {
     skipping = false;
     try {
       stream = live(machine, {
-        said: (m) => { failed = 0; if (m.t === 'tick') mac.locked = m.locked === true; if (m.t === 'hello') { feed = m.feed; say({ t: 'mode', video: true }); if (control) stream?.order({ do: 'hold', feed }); } say(m); },
+        said: (m) => { failed = 0; if (m.status?.stopped) stopping.delete(mark(machine)); if (m.t === 'tick') mac.locked = m.locked === true; if (m.t === 'hello') { feed = m.feed; say({ t: 'mode', video: true }); if (control) stream?.order({ do: 'hold', feed }); } say(m); },
         video: (b) => {
           const key = b[0] & 1;
           if (skipping && !key) return;
@@ -48,8 +62,8 @@ async function show(ws, machine) {
           stream = null;
           if (old) { mode = 'pictures'; say({ t: 'mode', video: false }); pictures(); return; }
           if (!open()) return;
-          if (++failed > 20) return ws.close(4000, 'ended');
-          say({ t: 'trouble', why }); again = setTimeout(start, 1500);
+          const ms = retry(++failed); if (ms === null) return ws.close(4000, 'ended');
+          say({ t: 'trouble', why }); again = setTimeout(start, ms);
         },
       });
     } catch (e) { say({ t: 'trouble', why: e.message }); ws.close(4000, 'ended'); }
@@ -90,7 +104,7 @@ async function show(ws, machine) {
     let m; try { m = JSON.parse(String(raw)); } catch { return; }
     switch (m?.t) {
       case 'watch': watching = m.on === true; watching ? start() : (hold(false), rest()); return;
-      case 'stop': stream?.order({ do: 'stop' }); return;
+      case 'stop': stream?.order({ do: 'stop' }); if (mode === 'video') stopThere(machine, say); return;
       case 'no': if (Number.isSafeInteger(m.id)) stream?.order({ do: 'no', id: m.id }); return;
       case 'done': if (Number.isSafeInteger(m.id)) stream?.order({ do: 'done', id: m.id }); return;
       case 'control': if (!m.on) hold(false); else if (m.key === hand) hold(true); return;
@@ -106,6 +120,7 @@ async function show(ws, machine) {
   }, 2000);
   const longest = setTimeout(() => ws.close(4000, 'ended'), LONGEST);
   ws.on('close', () => { clearInterval(holding); clearTimeout(longest); rest(); });
+  if (stopping.has(mark(machine))) say({ t: 'stopping', on: true });
   start();
 }
 
@@ -145,7 +160,9 @@ async function glassTools() {
 }
 
 const LOCKED = (m) => `${title(m)}'s screen is locked, and you can't unlock it. Ask the user to unlock it, then try again.`;
+const STOPPED = 'The user stopped you. Don\'t continue; tell them what you were doing.';
 async function use(name, args, machine) {
+  if (stopping.has(mark(machine))) return { content: [{ type: 'text', text: STOPPED }], isError: true };
   if (!looks(name) && shown) {
     // What the user watches is where Claude acts.
     if (!same(shown.machine, machine)) return { content: [{ type: 'text', text: `The user is watching ${title(shown.machine)}, not ${title(machine)}. Call show_my_mac for ${title(machine)} first.` }], isError: true };
@@ -172,7 +189,7 @@ async function handle(m, origin) {
   const said = (text, more) => ok({ content: [{ type: 'text', text }], ...more });
   const meta = { ui: { csp: { connectDomains: [origin] }, prefersBorder: false, preferredDisplayMode: 'fullscreen' } }; // beside the chat, where Claude has a side panel
   switch (m.method) {
-    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.6' } });
+    case 'initialize': claude.name = String(m.params?.clientInfo?.name ?? 'claude').slice(0, 60); return ok({ instructions: INSTRUCTIONS, protocolVersion: ['2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-11-25', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'my-mac-live', version: '0.3.7' } });
     case 'ping': return ok({});
     case 'tools/list': return ok({ tools: [...tools, ...await glassTools().catch(() => [])] });
     case 'resources/list': return ok({ resources: [{ uri: URI, name: 'My Mac live', mimeType: 'text/html;profile=mcp-app', _meta: meta }] });

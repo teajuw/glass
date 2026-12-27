@@ -45,18 +45,20 @@ pub(crate) struct Who {
     id: String,
     name: String,
     grant: Option<Grant>,
+    /// It looked or acted here before, perhaps before Glass restarted ([`crate::computer::Part`]).
+    before: bool,
 }
 
 impl Who {
     pub fn grant(g: &Grant) -> Who {
-        Who { id: g.id.clone(), name: format!("{} ({})", g.client_name, g.domain), grant: Some(g.clone()) }
+        Who { id: g.id.clone(), name: format!("{} ({})", g.client_name, g.domain), grant: Some(g.clone()), before: crate::computer::before_start(g.created) }
     }
 
     /// An agent on one of the owner's own devices, through `glass mcp`.
-    pub fn own(run: &str, name: &str) -> Who {
+    pub fn own(run: &str, name: &str, before: bool) -> Who {
         let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
         let name = if name.trim().is_empty() { "An agent".into() } else { name };
-        Who { id: format!("own:{run}"), name, grant: None }
+        Who { id: format!("own:{run}"), name, grant: None, before }
     }
 
     fn actor(&self) -> Actor {
@@ -288,7 +290,7 @@ pub(crate) async fn check(who: &Who, tool: &str, args: &Value) -> Result<(), Str
     if free(tool) {
         return Ok(());
     }
-    let step = crate::computer::as_step(&who.id, opens(tool, args), checked(who, tool, args));
+    let step = crate::computer::as_step(&who.id, opens(tool, args), who.before, checked(who, tool, args));
     crate::grants::ACTOR.scope(who.actor(), step).await.map_err(|r| r.0)
 }
 
@@ -450,9 +452,9 @@ async fn off_limits(tool: &str, args: &Value) -> Result<(), Refused> {
 
 /// A call from `glass mcp`, before it runs: `{"tool", "args", "run", "name"}`.
 pub(crate) async fn review_own(call: &Value) -> Result<Value, Refused> {
-    let who = Who::own(call["run"].as_str().unwrap_or(""), call["name"].as_str().unwrap_or(""));
+    let who = Who::own(call["run"].as_str().unwrap_or(""), call["name"].as_str().unwrap_or(""), call["before"] == true);
     let tool = call["tool"].as_str().unwrap_or("");
-    check(&who, tool, &call["args"]).await.map(|()| json!({ "go": true })).map_err(Refused)
+    check(&who, tool, &call["args"]).await.map(|()| json!({ "go": true, "at": epoch_ms() })).map_err(Refused)
 }
 
 #[cfg(test)]

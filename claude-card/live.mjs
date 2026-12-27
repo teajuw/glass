@@ -19,6 +19,9 @@ export function parts(on) {
 const OLD = /unrecognized subcommand|unexpected argument|too old/i;
 const plain = (why) => (why.trim().split('\n').find((l) => /\S/.test(l)) ?? '').replace(/^error:\s*/i, '');
 
+/** How long to wait before the next try, after `failed` in a row: a Mac takes minutes to restart. Null: give up. */
+export const retry = (failed) => (failed <= 20 ? 1500 : failed <= 140 ? 5000 : null);
+
 /** One order and its answer, outside any card. Null from a Glass that doesn't know it. */
 export function order(machine, o) {
   return new Promise((ok, no) => execFile(find(), ['live', ...(machine ? ['--machine', machine] : []), '--order', JSON.stringify(o)], { timeout: 15_000 }, (e, out, err) => {

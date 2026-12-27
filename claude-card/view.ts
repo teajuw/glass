@@ -16,15 +16,15 @@ const live = () => { if (!over && Date.now() > until) note(held ? 'You have cont
 const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; canvas.style.cursor = on && quick ? 'default' : ''; $('spot').hidden = $('swap').hidden = !on; if (on) take(); else { pressed = ''; at = null; field.value = ''; field.blur(); } tell(); };
 
 // What Claude is doing, whether it's stopped, and whether it needs a yes.
-let last: { text: string; at: number } | null = null, stopped = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [], locked = false, page = '', refused = false, awake = 0;
+let last: { text: string; at: number } | null = null, stopped = false, stopping = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [], locked = false, page = '', refused = false, awake = 0;
 function tell() {
-  stop.hidden = !video || over; stop.disabled = stopped; stop.textContent = stopped ? 'Stopped' : 'Stop';
+  stop.hidden = !video || over; stop.disabled = stopped || stopping; stop.textContent = stopped ? 'Stopped' : stopping ? 'Stopping' : 'Stop';
   if (over) return;
   $('awake').textContent = awake && !locked ? `Screen stays on until ${new Date(awake * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
   $('locked').hidden = !locked; $('unlock').hidden = !page || refused;
   $('lockedHow').textContent = refused ? `Claude can't open Glass from here. Unlock it at ${page}` : page ? "Claude can't unlock it. Unlock it in Glass, then ask Claude to carry on" : "Claude can't unlock it. Unlock this Mac, then ask Claude to carry on";
   document.body.classList.toggle('typing', typing());
-  $('did').textContent = held && !stopped ? (typing() ? `Your typing goes to ${$('name').textContent}` : `Click the picture to type on ${$('name').textContent}`) : stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : chat ? 'For live video, turn on Tailscale and come back' : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
+  $('did').textContent = held && !stopped ? (typing() ? `Your typing goes to ${$('name').textContent}` : `Click the picture to type on ${$('name').textContent}`) : stopped ? 'Claude is stopped. Allow it again in Glass' : stopping && trouble ? "Can't reach the Mac yet. Claude does nothing more from here, and the Mac hears it as soon as it's back" : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : chat ? 'For live video, turn on Tailscale and come back' : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
   const a = asks[0], mine = a?.kind === 'help'; $('ask').hidden = !a; $('ask').className = mine ? 'turn' : '';
   back.textContent = held && mine ? 'Done' : 'Give back'; back.className = held && mine ? 'done' : ''; turn.hidden = !mine || held || chat;
   if (!a) return;
@@ -36,12 +36,13 @@ function tell() {
   no.textContent = mine ? "Can't" : 'No';
 }
 setInterval(tell, 1000);
+let owed = false, trouble = false; // a Stop pressed while the card itself was reconnecting; no answer from the Mac
 /** Stop and No, which work through the chat too. */
 function order(m: { t: string; id?: number }) {
-  if (!chat) return send(m);
+  if (!chat) { if (ws?.readyState === 1) send(m); else if (m.t === 'stop') owed = true; return; }
   ask('card_order', { do: m.t, id: m.id }).catch((e) => heard({ t: 'refused', do: m.t, why: e.message }));
 }
-stop.onclick = () => { order({ t: 'stop' }); stop.disabled = true; stop.textContent = 'Stopping'; };
+stop.onclick = () => { stopping = true; order({ t: 'stop' }); tell(); };
 /** They did what Claude asked. Never an answer to anything that needs a yes. */
 const finished = () => { if (asks[0]?.kind === 'help') send({ t: 'done', id: asks[0].id }); };
 turn.onclick = () => (hand ? ctl.click() : finished());
@@ -77,21 +78,22 @@ const MOVED = 'Moved to the newer card';
 function heard(m: any) {
   switch (m.t) {
     case 'mode': video = m.video; break;
-    case 'hello': asks = m.asks; quick = m.feed !== undefined; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped && !was && m.t === 'status') told(); break; }
+    case 'hello': trouble = false; asks = m.asks; quick = m.feed !== undefined; case 'status': { const was = stopped; ({ stopped, paused } = m.status); if (stopped) stopping = false; if (stopped && !was && m.t === 'status') told(); break; }
+    case 'stopping': stopping = m.on; if (!m.on) stopped = true; break;
     case 'asks': asks = m.asks; break;
     case 'tick': locked = m.locked === true; page = locked && /^https:\/\//.test(m.unlock ?? '') ? m.unlock : ''; refused &&= locked; awake = m.awake ?? 0; break;
     case 'did': last = { text: words(m.kind, m.detail), at: Date.now() }; break;
     case 'pointer': if (held) pointer(m); return;
     case 'control': hold(m.on); live(); return;
-    case 'trouble': note(m.why); return;
-    case 'refused': $('did').textContent = m.why; if (m.do === 'stop') { stop.disabled = false; stop.textContent = 'Stop'; } return;
+    case 'trouble': trouble = true; note(m.why); break;
+    case 'refused': $('did').textContent = m.why; if (m.do === 'stop' && far) { stopping = false; stop.disabled = false; stop.textContent = 'Stop'; } return;
     default: return;
   }
   tell();
 }
 /** Pictures through the chat, until the card is looked at again: then video gets another try. */
 async function pictures(machine: string) {
-  chat = video = true; let failed = 0;
+  chat = video = true; let failed = 0; if (owed) { owed = false; order({ t: 'stop' }); }
   while (!over) {
     if (document.hidden) { await new Promise<void>((r) => document.addEventListener('visibilitychange', () => r(), { once: true })); chat = false; tries = 0; return open(machine); }
     try {
@@ -111,7 +113,7 @@ async function open(machine: string) {
   const mine = ws = new WebSocket(url); ws.binaryType = 'arraybuffer';
   // A phone without Tailscale gets no answer at all, so it isn't waited for.
   const slow = far ? window.setTimeout(() => { if (mine.readyState === 0) mine.close(); }, 5000) : 0;
-  ws.onopen = () => { clearTimeout(slow); tries = 0; codec = ''; send({ t: 'watch', on: !document.hidden }); };
+  ws.onopen = () => { clearTimeout(slow); tries = 0; codec = ''; send({ t: 'watch', on: !document.hidden }); if (owed) { owed = false; send({ t: 'stop' }); } };
   ws.onmessage = (e) => {
     if (typeof e.data !== 'string') { const b = new Uint8Array(e.data); if (b[0] === 1) frame(b.subarray(1)); else void picture(new Blob([b.subarray(1)], { type: 'image/png' })); return; }
     heard(JSON.parse(e.data));
@@ -204,7 +206,7 @@ document.addEventListener('click', (e) => { if (e.target !== more) unfold(false)
 // Glass's own page, where the passkey is asked for: opening it is all this does, so it's no matter who clicks.
 $('unlock').onclick = () => { app.openLink({ url: page }).then((r) => { refused = !!r.isError; }, () => { refused = true; }).then(tell); };
 
-const app = new App({ name: 'my-mac-live', version: '0.3.6' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
+const app = new App({ name: 'my-mac-live', version: '0.3.7' }, { availableDisplayModes: ['inline', 'fullscreen'] } as any);
 /** Beside the chat (or over it) the card fills its space; in the chat it's as tall as the picture. */
 const fit = () => {
   const c: any = app.getHostContext(), full = c?.displayMode === 'fullscreen', can: string[] | undefined = c?.availableDisplayModes, edge = c?.safeAreaInsets ?? {};

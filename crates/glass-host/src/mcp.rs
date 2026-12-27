@@ -6,6 +6,7 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -60,29 +61,70 @@ struct Host {
     agent: ureq::Agent,
 }
 
+/// How often the other end is asked whether it's still there while an answer takes its time, how
+/// long it gets to say so, and how many times it may not.
+const LISTEN: Duration = Duration::from_secs(4);
+const PING: Duration = Duration::from_secs(3);
+const MISSES: u32 = 3;
+
+const DROPPED: &str = "Lost the connection to Glass";
+
+/// Whether a request failed before any of it left.
+fn never_sent(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => true,
+        ureq::Error::Io(e) => e.kind() == std::io::ErrorKind::ConnectionRefused,
+        _ => false,
+    }
+}
+
 impl Host {
+    /// Asks, and notices when the line to that computer is gone: what's asked may take as long as
+    /// the person does, so while it's waited for, the other end has to answer something small.
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
-        let url = format!("{}{path}", self.base);
+        let (tx, answer) = std::sync::mpsc::channel();
+        let (host, get, url, body) = (self.clone(), method == "GET", format!("{}{path}", self.base), body.cloned());
+        std::thread::spawn(move || tx.send(host.ask(get, &url, body)));
+        let mut missed = 0;
+        loop {
+            match answer.recv_timeout(LISTEN) {
+                Ok(answered) => return answered,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("failed".into()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            let there = ureq::get(format!("{}/config.json", self.base)).config().timeout_global(Some(PING)).build().call().is_ok();
+            missed = if there { 0 } else { missed + 1 };
+            if missed == MISSES {
+                return Err(self.dropped("no answer"));
+            }
+        }
+    }
+
+    fn dropped(&self, why: &str) -> String {
+        format!("{DROPPED} on {} ({why})", self.name)
+    }
+
+    fn ask(&self, get: bool, url: &str, body: Option<Value>) -> Result<Value, String> {
         let auth = self.token.as_ref().map(|t| format!("Bearer {t}"));
-        let sent = if method == "GET" {
-            let mut req = self.agent.get(&url);
+        let sent = if get {
+            let mut req = self.agent.get(url);
             if let Some(a) = &auth {
                 req = req.header("Authorization", a);
             }
             req.call()
         } else {
-            let mut req = self.agent.post(&url);
+            let mut req = self.agent.post(url);
             if let Some(a) = &auth {
                 req = req.header("Authorization", a);
             }
-            req.send_json(body.cloned().unwrap_or(json!({})))
+            req.send_json(body.unwrap_or(json!({})))
         };
-        let resp = sent.map_err(|e| format!("can't reach Glass on {}: {e}", self.name))?;
+        let resp = sent.map_err(|e| if never_sent(&e) { format!("can't reach Glass on {}: {e}", self.name) } else { self.dropped(&e.to_string()) })?;
         let status = resp.status();
         let value: Value = match resp.into_body().read_json() {
             Ok(v) => v,
             Err(_) if !status.is_success() => json!({}),
-            Err(e) => return Err(format!("bad reply from Glass on {}: {e}", self.name)),
+            Err(e) => return Err(self.dropped(&e.to_string())),
         };
         if status.is_success() {
             Ok(value)
@@ -100,7 +142,13 @@ impl Host {
 
     fn act(&self, mut action: Value, from: Value) -> Result<Value, String> {
         action["from"] = from;
-        self.call("POST", "/agent/v1/act", Some(&action))
+        self.call("POST", "/agent/v1/act", Some(&action)).map_err(|why| {
+            if why.starts_with(DROPPED) {
+                format!("{why}. This step may or may not have happened: look at the screen before you do anything else, and don't just repeat it.")
+            } else {
+                why
+            }
+        })
     }
 }
 
@@ -110,25 +158,57 @@ struct Caller {
     run: String,
     /// What it calls itself.
     name: Mutex<String>,
+    /// What's known of each computer it used, by address.
+    used: Mutex<std::collections::HashMap<String, Used>>,
+}
+
+#[derive(Clone, Default)]
+struct Used {
+    /// It looked or acted there.
+    before: bool,
+    /// That computer's clock (ms since the epoch), and when it said so.
+    clock: Option<(u64, Instant)>,
 }
 
 impl Caller {
     fn new() -> Caller {
         let mut b = [0u8; 16];
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).expect("random");
-        Caller { run: b.iter().map(|b| format!("{b:02x}")).collect(), name: Mutex::default() }
+        Caller { run: b.iter().map(|b| format!("{b:02x}")).collect(), name: Mutex::default(), used: Mutex::default() }
+    }
+
+    fn used<R>(&self, host: &Host, f: impl FnOnce(&mut Used) -> R) -> R {
+        f(self.used.lock().unwrap().entry(host.base.clone()).or_default())
+    }
+
+    /// Takes one action there, as `part` of a call.
+    fn act(&self, host: &Host, action: Value, mut part: Value) -> Result<Value, String> {
+        let known = self.used(host, |u| u.clone());
+        part["before"] = json!(known.before);
+        // When it's sent, by that computer's clock: one held up on the way isn't run there.
+        part["at"] = json!(known.clock.map(|(at, since)| at + since.elapsed().as_millis() as u64));
+        let done = host.act(action, part);
+        if done.as_ref().map_or_else(|why| why.starts_with(DROPPED), |_| true) {
+            self.used(host, |u| u.before = true);
+        }
+        done
     }
 
     /// Whether `host` lets the call run. A computer whose Glass can't say (too old) doesn't.
     fn review(&self, host: &Host, tool: &str, args: &Value) -> Result<(), String> {
-        let call = json!({ "run": self.run, "name": *self.name.lock().unwrap(), "tool": tool, "args": args });
+        let call = json!({ "run": self.run, "name": *self.name.lock().unwrap(), "tool": tool, "args": args, "before": self.used(host, |u| u.before) });
         if looks_only(tool) {
             // Nothing to decide; it gets the judge ready for the step that follows.
             let host = host.clone();
             std::thread::spawn(move || host.call("POST", "/agent/v1/review", Some(&call)));
             return Ok(());
         }
-        host.call("POST", "/agent/v1/review", Some(&call)).map(|_| ())
+        let go = host.call("POST", "/agent/v1/review", Some(&call)).map_err(|why| {
+            if why.starts_with(DROPPED) { format!("{why}. This step hasn't happened: try it again in a moment.") } else { why }
+        })?;
+        let clock = go["at"].as_u64().map(|at| (at, Instant::now()));
+        self.used(host, |u| u.clock = clock);
+        Ok(())
     }
 }
 
@@ -758,17 +838,18 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
         Some("person") => json!({ "by": "person" }),
         by => json!({ "who": format!("own:{}", targets.caller.run), "first": first, "batch": batch, "chat": by == Some("chat") }),
     };
+    let act = |action: Value, part: Value| targets.caller.act(host, action, part);
     match plan {
         Step::Displays => {
             let v = host.call("GET", "/agent/v1/displays", None)?;
             Ok(displays_content(&v["displays"]))
         }
         Step::Act { action, show: how, after, display } => {
-            let v = host.act(action, from(true, false))?;
+            let v = act(action, from(true, false))?;
             let mut out = show(how, &v);
             if after {
-                let _ = host.act(wait_after(&display, &v), from(false, false));
-                let shot = host.act(json!({ "action": "screenshot", "display": display }), from(false, false))?;
+                let _ = act(wait_after(&display, &v), from(false, false));
+                let shot = act(json!({ "action": "screenshot", "display": display }), from(false, false))?;
                 out.extend(image_content(&shot));
             }
             Ok(out)
@@ -782,7 +863,7 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
                         std::thread::sleep(d);
                         lines.push(format!("{}. pause: {} ms", i + 1, d.as_millis()));
                     }
-                    BatchStep::Act { tool, action, show: how, display } => match host.act(action, from(first, true)) {
+                    BatchStep::Act { tool, action, show: how, display } => match act(action, from(first, true)) {
                         Ok(v) => {
                             first &= looks_only(&tool);
                             lines.push(batch_line(i, &tool, how, &v));
@@ -797,8 +878,8 @@ fn call_tool(targets: &Targets, name: &str, args: &Value) -> Result<Vec<Value>, 
             }
             let mut out = batch_report(lines, &last, None)?;
             if after {
-                let _ = host.act(wait_after(&shown, &last), from(false, false));
-                let shot = host.act(json!({ "action": "screenshot", "display": shown }), from(false, false))?;
+                let _ = act(wait_after(&shown, &last), from(false, false));
+                let shot = act(json!({ "action": "screenshot", "display": shown }), from(false, false))?;
                 out.extend(image_content(&shot));
             }
             Ok(out)

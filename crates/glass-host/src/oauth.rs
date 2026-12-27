@@ -133,7 +133,7 @@ fn pick_port(own: &str, serving: Option<&Value>) -> u16 {
 }
 
 fn serving() -> Option<Value> {
-    let out = std::process::Command::new(crate::tailscale::cli()).args(["serve", "status", "--json"]).output().ok()?;
+    let out = crate::tailscale::command().args(["serve", "status", "--json"]).output().ok()?;
     out.status.success().then(|| serde_json::from_slice(&out.stdout).ok()).flatten()
 }
 
@@ -202,7 +202,6 @@ pub fn publish(on: bool) -> anyhow::Result<Option<String>> {
         .and_then(|u| split_url(u).map(|p| p.host))
         .ok_or_else(|| anyhow::anyhow!("Glass isn't running, or has no address yet"));
     let host = if on { Some(host?) } else { host.ok() };
-    let cli = crate::tailscale::cli();
     let was = grants::load();
     // Published already: at the address agents know.
     let port = if on && !was.public { pick_port(own.as_deref().unwrap_or_default(), serving().as_ref()) } else { funnel_port() };
@@ -211,7 +210,7 @@ pub fn publish(on: bool) -> anyhow::Result<Option<String>> {
     } else {
         vec!["funnel".into(), format!("--https={port}"), "off".into()]
     };
-    let mut command = std::process::Command::new(cli);
+    let mut command = crate::tailscale::command();
     command
         .args(&args)
         .stdin(std::process::Stdio::null())
@@ -250,7 +249,7 @@ pub fn publish(on: bool) -> anyhow::Result<Option<String>> {
     if let Err(e) = grants::update(|s| (s.public, s.public_port) = (on, Some(port))) {
         if on {
             // Not recorded as published: don't leave it published.
-            let _ = std::process::Command::new(cli).args(["funnel", &format!("--https={port}"), "off"]).output();
+            let _ = crate::tailscale::command().args(["funnel", &format!("--https={port}"), "off"]).output();
         }
         return Err(e);
     }
@@ -259,7 +258,7 @@ pub fn publish(on: bool) -> anyhow::Result<Option<String>> {
 
 /// Funnel publishes the agents' port, per `tailscale funnel status`; `None` when it doesn't say.
 fn funnel_on(port: u16) -> Option<bool> {
-    let out = std::process::Command::new(crate::tailscale::cli()).args(["funnel", "status", "--json"]).output().ok()?;
+    let out = crate::tailscale::command().args(["funnel", "status", "--json"]).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -1909,7 +1908,7 @@ async fn run_tool(g: &Grant, name: &str, args: &Value) -> Result<Vec<Value>, Str
     // One tool call counts once against the hour, its follow-up screenshot included.
     let act = |v: Value, charge: bool, first: bool, batch: bool| async move {
         let action: crate::computer::Action = serde_json::from_value(v).map_err(|e| e.to_string())?;
-        let part = crate::computer::Part { who: g.id.clone(), first, batch, chat: false };
+        let part = crate::computer::Part { who: g.id.clone(), first, batch, chat: false, before: crate::computer::before_start(g.created), at: None };
         crate::computer::act_in(part, action, |a| crate::computer::act_as(g, a, charge)).await.map_err(|e| e.0)
     };
     let plan = crate::mcp::plan(name, args)?;
