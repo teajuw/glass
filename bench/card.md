@@ -17,7 +17,7 @@ It plays the real card and its server in Chromium against `glass --test`, whose 
 | Screen delay | From the Mac drawing something until the card has drawn it. |
 | Pictures a second, longest freeze | Over 6 s of watching. |
 | Stop | From pressing Stop until the card says it's stopped. One try. |
-| Claude takes a look, Claude clicks | Glass's `screenshot` and `click` tools through the card's server, with a pretend judge that says go at once. Middle of 5. |
+| Claude takes a look, Claude clicks | Glass's `screenshot` and `click` tools through the card's server, with a pretend judge that says go at once. Middle of 5. The run fails if the picture Claude gets can't be unpacked whole. |
 
 **Comparing.** Numbers only compare on the same machine, so it looks for the last saved run on the same kind. Cloud machines of one kind still differ a little: for a small gain, run the old and new checkouts one after the other. Better or worse is only said past 15% and a few ms, about what repeated runs differ by.
 

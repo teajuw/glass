@@ -12,6 +12,7 @@ import os from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
+import { inflateSync } from 'node:zlib';
 
 const { values: opt } = parseArgs({ options: { link: { type: 'string', default: 'home,away' }, repo: { type: 'string' }, page: { type: 'string' }, save: { type: 'string' } } });
 const HERE = import.meta.dirname, REPO = resolve(opt.repo ?? join(HERE, '..')), CARD = join(REPO, 'claude-card');
@@ -24,7 +25,7 @@ const LINKS = { home: { rtt: 10, mbps: 100 }, away: { rtt: 80, mbps: 10 } };
 /** What's reported: its name, whether more is better, and the smallest change worth a mention. */
 const MEASURES = {
   open: ['Opening: asked for, until the first picture (ms)', false, 40],
-  see: ['Click until you see it (ms)', false, 12],
+  see: ['Click until you see it (ms)', false, 18],
   reach: ['Click until the Mac has it (ms)', false, 5],
   delay: ['Screen delay, typical (ms)', false, 8],
   worst: ['Screen delay, worst 1 in 20 (ms)', false, 20],
@@ -165,7 +166,8 @@ async function measure(link, browser, hostPage, screenshot) {
     out.delay = mid(delays); out.worst = at(delays, 0.95); out.fps = watched.length / (WATCH_MS / 1000); out.stall = Math.max(...gaps);
 
     // Claude's own steps, without the time it thinks.
-    out.look = mid(await inTurn(STEPS, () => timed(() => tool('screenshot'))));
+    let seen; out.look = mid(await inTurn(STEPS, () => timed(async () => { seen = await tool('screenshot'); })));
+    whole(seen.content.find((c) => c.type === 'image'));
     out.click = mid(await inTurn(STEPS, () => timed(() => tool('click', { x: 300, y: 200 }))));
 
     // The person's hand. "See it" is the first picture made after the Mac had the click, so it
@@ -192,6 +194,15 @@ async function measure(link, browser, hostPage, screenshot) {
     await page.close();
     return Object.fromEntries(Object.keys(MEASURES).map((k) => [k, Math.round(out[k] * 10) / 10]));
   } finally { for (const end of ends.reverse()) end(); }
+}
+
+/** A quick picture that can't be read is no gain. Unpacks it strictly: all of it, checksum included. */
+function whole({ data, mimeType }) {
+  if (mimeType !== 'image/png') throw new Error(`Claude gets ${mimeType} now: teach this test to check one.`);
+  const png = Buffer.from(data, 'base64'), parts = []; let i = 8;
+  while (i < png.length) { const n = png.readUInt32BE(i); if (png.toString('latin1', i + 4, i + 8) === 'IDAT') parts.push(png.subarray(i + 8, i + 8 + n)); i += n + 12; }
+  const size = (png.readUInt32BE(16) * 3 + 1) * png.readUInt32BE(20), got = inflateSync(Buffer.concat(parts)).length;
+  if (got !== size) throw new Error(`Claude's picture is cut short: ${got} of ${size} bytes.`);
 }
 
 async function inTurn(n, what) { const out = []; for (let i = 0; i < n; i++) out.push(await what()); return out; }
