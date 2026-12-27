@@ -12,7 +12,7 @@ const ask = async (name: string, args: object = {}) => { const r: any = await ap
 const note = (text: string, live = false) => { $('note').textContent = text; $('dot').className = live ? 'dot on' : 'dot'; };
 const send = (m: object) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 const live = () => { if (!over) note(held ? 'You have control' : 'Live', true); };
-const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; canvas.style.cursor = on && quick ? 'default' : ''; if (on) canvas.focus(); else { pressed = ''; at = null; } };
+const hold = (on: boolean) => { held = on; document.body.classList.toggle('held', on); back.hidden = !on; ctl.hidden = on || !hand; canvas.style.cursor = on && quick ? 'default' : ''; $('spot').hidden = $('swap').hidden = !on; if (on) take(); else { pressed = ''; at = null; field.value = ''; field.blur(); } tell(); };
 
 // What Claude is doing, whether it's stopped, and whether it needs a yes.
 let last: { text: string; at: number } | null = null, stopped = false, paused = false, video = false, asks: { id: number; kind: string; text: string }[] = [], locked = false, awake = 0;
@@ -21,7 +21,8 @@ function tell() {
   if (over) return;
   $('awake').textContent = awake && !locked ? `Screen stays on until ${new Date(awake * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
   $('locked').hidden = !locked;
-  $('did').textContent = stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : chat ? 'For live video, turn on Tailscale and come back' : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
+  document.body.classList.toggle('typing', typing());
+  $('did').textContent = held && !stopped ? (typing() ? `Your typing goes to ${$('name').textContent}` : `Click the picture to type on ${$('name').textContent}`) : stopped ? 'Claude is stopped. Allow it again in Glass' : paused ? 'Claude is paused. Resume it in Glass' : last ? last.text + ago(Date.now() - last.at) : chat ? 'For live video, turn on Tailscale and come back' : video ? "Claude hasn't done anything yet" : 'Update Glass to see what Claude does and stop it here';
   const a = asks[0]; $('ask').hidden = !a; if (!a) return;
   $('askTitle').textContent = a.kind === 'help' ? 'Claude needs your help' : 'Claude needs your yes'; $('askText').textContent = a.text;
   // No Yes here on purpose: Claude can click what's on this screen. A No is always safe.
@@ -125,7 +126,7 @@ const side = (e: MouseEvent) => (e.button === 2 || (e.button === 0 && e.ctrlKey)
 let at: { x: number; y: number } | null = null, moving = 0, pressed = '';
 const go = () => { moving = 0; if (at) { send({ t: 'move', ...at }); at = null; moving = window.setTimeout(go, 8); } };
 canvas.addEventListener('pointermove', (e) => { if (!held || !quick) return; at = spot(e); if (!moving) go(); });
-canvas.addEventListener('pointerdown', (e) => { if (!held || !quick || pressed || (e.button !== 0 && e.button !== 2)) return; flush(); at = null; canvas.setPointerCapture(e.pointerId); send({ t: 'down', ...spot(e), button: pressed = side(e) }); });
+canvas.addEventListener('pointerdown', (e) => { take(); if (!held || !quick || pressed || (e.button !== 0 && e.button !== 2)) return; flush(); at = null; canvas.setPointerCapture(e.pointerId); send({ t: 'down', ...spot(e), button: pressed = side(e) }); });
 const lift = (e: PointerEvent) => { if (!pressed) return; at = null; send({ t: 'up', ...spot(e), button: pressed }); pressed = ''; };
 canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
 let single = 0;
@@ -141,13 +142,28 @@ function pointer(m: { w: number; h: number; hx: number; hy: number; scale: numbe
 }
 let dx = 0, dy = 0, rolling = 0;
 canvas.addEventListener('wheel', (e) => { if (!held) return; e.preventDefault(); dx += e.deltaX; dy += e.deltaY; const at = spot(e); rolling ||= window.setTimeout(() => { send({ t: 'scroll', ...at, dx, dy }); dx = dy = rolling = 0; }, quick ? 8 : 60); }, { passive: false });
-let typed = '', typing = 0;
-function flush() { clearTimeout(typing); if (typed) send({ t: 'text', text: typed }); typed = ''; }
-canvas.addEventListener('keydown', (e) => {
-  if (!held || e.isComposing) return; e.preventDefault();
-  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { typed += e.key; clearTimeout(typing); typing = window.setTimeout(flush, quick ? 8 : 120); return; }
-  flush(); send({ t: 'key', key: e.key, cmd: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
+// Typing. A field nobody sees takes it, so accents, other languages and dictation come out as
+// they would anywhere else; keys that aren't text go to the Mac as keys.
+const field = $<HTMLTextAreaElement>('keys');
+const typing = () => held && !locked && document.hasFocus() && document.activeElement === field;
+const take = () => { if (held) field.focus({ preventScroll: true }); };
+function flush() { const text = field.value; field.value = ''; if (typing()) for (let i = 0; i < text.length; i += 200) send({ t: 'text', text: text.slice(i, i + 200) }); }
+field.addEventListener('input', (e) => { if (!(e as InputEvent).isComposing) flush(); });
+field.addEventListener('compositionend', flush);
+for (const what of ['focus', 'blur']) { field.addEventListener(what, () => tell()); addEventListener(what, () => tell()); }
+canvas.addEventListener('mousedown', (e) => { if (held) { e.preventDefault(); take(); } });
+/** The key without what Shift or Option turn it into, by its place on the keyboard. */
+const PLACES: Record<string, string> = { Minus: '-', Equal: '=', Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Backquote: '`' };
+const plain = (e: KeyboardEvent) => e.key.length > 1 && e.key !== 'Dead' ? e.key : !e.altKey && /^[a-z0-9]$/i.test(e.key) ? e.key : e.code.match(/^(?:Key|Digit)(.)$/)?.[1].toLowerCase() ?? PLACES[e.code] ?? e.key;
+field.addEventListener('keydown', (e) => {
+  if (!typing() || e.isComposing) return;
+  if ((e.key.length === 1 || e.key === 'Dead' || e.key === 'Process') && !e.metaKey && !e.ctrlKey) return; // text: `input` has it next
+  e.preventDefault(); e.stopPropagation(); flush();
+  send({ t: 'key', key: plain(e), cmd: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
 });
+// For the two that macOS keeps for the Mac in front of the person.
+$('spot').onclick = () => { send({ t: 'key', key: ' ', cmd: true }); unfold(false); take(); };
+$('swap').onclick = () => { send({ t: 'key', key: 'Tab', cmd: true }); unfold(false); take(); };
 ctl.onclick = () => { unfold(false); send({ t: 'control', on: true, key: hand }); };
 back.onclick = () => { flush(); send({ t: 'control', on: false }); };
 const unfold = (on: boolean) => { menu.hidden = !on; more.setAttribute('aria-expanded', String(on)); };
